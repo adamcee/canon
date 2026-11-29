@@ -7,14 +7,14 @@ import { type Config, lockText, status, tangle } from '../src/tangle.ts'
 const config: Config = { sources: ['src'], targets: ['src/entry*.md'], out: 'dist' }
 const build = (files: Record<string, string>) => tangle(config, new Map(Object.entries(files)))
 
-test('a file with no marker comes out byte for byte the same', () => {
-	const text = '---\nname: a\n---\n# Title\r\n\n```\n![[not-a-marker]]\n```\n\nText with `![[code]]`.'
+test('a file with no include comes out byte for byte the same', () => {
+	const text = '---\nname: a\n---\n# Title\r\n\n```\n![[not-an-include]]\n```\n\nText with `![[code]]`.'
 	const result = build({ 'src/entry.md': text })
 	expect(result.problems).toEqual([])
 	expect(result.targets.get('src/entry.md')).toBe(text)
 })
 
-test('a marker is replaced by the file it names, and the lock says which lines came from where', () => {
+test('an include is replaced by the file it names, and the lock says which lines came from where', () => {
 	const result = build({
 		'src/entry.md': '---\nname: a\n---\n\n![[rules]]\n\n# Role\n',
 		'src/shared.md': '---\nid: rules\n---\n\n# Rules\n\nBe kind.\n\n',
@@ -41,7 +41,7 @@ test('a marker is replaced by the file it names, and the lock says which lines c
 	)
 })
 
-test('includes nest, follow the indentation of their marker, and can name one block', () => {
+test('includes nest, follow the indentation of the include, and can name one block', () => {
 	const result = build({
 		'src/entry.md': '---\nid: entry\n---\n- Step one\n\n  ![[outer]]\n',
 		'src/outer.md': '---\nid: outer\n---\nOuter text.\n\n![[inner#^tone]]\n',

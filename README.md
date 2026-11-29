@@ -1,16 +1,14 @@
 # canon
 
-**Manage your markdown rules for your agents.**
+**Write each rule once. Build the Markdown files your agents load.**
 
-Coding agents run on Markdown: skills, agent definitions, rules, prompts. As those files grow, the same
-paragraphs get pasted into many of them, and the copies drift apart. `canon` lets you write each piece
-once and build the files your agents load.
-
-It is an early prototype. The formats may change.
+Coding agents load Markdown files: skills, agent definitions, rules and prompts. When several of these
+files need the same paragraph, it gets pasted into each one, and the copies drift apart. With `canon`, you
+write the paragraph in one file and include it in the others.
 
 ## What it does
 
-You keep **source** files. A source can include another file, or one named block of another file:
+You write **source** files. A source can include all of another file, or one named block of it:
 
 ```markdown
 ---
@@ -24,21 +22,22 @@ name: reviewer
 You review pull requests.
 ```
 
-`canon tangle` writes **target** files into an output folder. To tangle is to replace every include with
-the text it names. A target is plain Markdown that needs no other file, so an agent can load it as it is.
+`canon tangle` replaces each include with the text it names, and writes the result to an output folder as
+a **target** file. A target needs no other file.
 
-Beside the targets, `canon` writes a **lock**. The lock lists the sources each target was built from,
-a content hash of each, and which lines of the target came from which source. It answers two questions:
+`canon` also writes a **lock** file next to the targets. For each target, the lock records the sources it
+was built from, a content hash of each source, and which target lines came from which source. Use it to:
 
-- **Is this file current?** `canon status` reports a target that is out of date or was edited by hand.
-- **Where did this text come from?** Find the line in the lock and read the source's id.
+- **Check that a target is current.** `canon status` reports any target that is out of date or was edited
+  by hand.
+- **Trace a line to its source.** Look up the line number in the lock to see which source it came from.
 
-A file with no includes comes out byte for byte the same, so you can point `canon` at a folder you
-already have. `canon` copies text; it never reformats your Markdown.
+`canon` copies source lines and never reformats them. A file with no includes comes out byte for byte
+the same, and you can run `canon` on a folder of agent files you already have.
 
 ## Try it
 
-`canon` needs Node 24 or later. It runs from a clone:
+`canon` needs Node 24 or later. Run it from a clone:
 
 ```sh
 git clone https://github.com/adamcee/canon.git
@@ -49,11 +48,11 @@ npm run canon -- status examples/egm-reviewers
 ```
 
 [`examples/egm-reviewers`](examples/egm-reviewers) holds three agent files that share one section.
-To use the `canon` command anywhere, run `npm link` in the clone.
+Run `npm link` in the clone to use the `canon` command from any folder.
 
-## A project
+## Set up a project
 
-A project is a folder with a `canon.yaml`:
+A project is a folder with a `canon.yaml` file:
 
 ```yaml
 canon: 1
@@ -64,25 +63,27 @@ out: dist
 
 | Key | Meaning |
 |---|---|
-| `canon` | The version of this format. |
-| `sources` | Folders whose `.md` files can be included. |
-| `targets` | Patterns that pick the sources to build. A target keeps its path under `out`. |
-| `out` | The output folder. `canon` writes nowhere else. |
+| `canon` | The version of this format. Use `1`. |
+| `sources` | The folders that hold files you can include. |
+| `targets` | Patterns that choose which sources to build. Each target keeps its path under `out`. |
+| `out` | The output folder. `canon` writes only to this folder. |
 
 ## Includes
+
+To include text, write an **include**: a file's id between `![[` and `]]`.
 
 | You write | The target gets |
 |---|---|
 | `![[id]]` | The body of the file with that id |
 | `![[id#^name]]` | The block called `name` in that file |
 
-- **A marker stands alone** on its line, with a blank line on each side. A marker inside a sentence or a
-  code block is ordinary text.
-- **A file's id** is its `id:` header key, or else its path without `.md`. An id survives a rename; a path
-  does not.
-- **Includes nest,** and an indented marker indents the text it brings in, so an include works inside a
+- **Put each include on its own line,** with a blank line above and below. `canon` leaves an include inside
+  a sentence or a code block as it is.
+- **A file's id** is the `id:` key in its header. A file with no `id:` key uses its path, minus `.md`.
+  An include by id still works after you move the file.
+- **Includes can nest.** An indented include indents the text it brings in, such as an include inside a
   list item.
-- **The form is Obsidian's embed,** so sources preview with their includes shown in Obsidian.
+- **Includes use Obsidian's embed syntax.** Obsidian shows the included text when it previews a source.
 
 To name a block, put an anchor on the line after it:
 
@@ -93,17 +94,17 @@ To name a block, put an anchor on the line after it:
 ^tone
 ```
 
-The `id` header line and anchor lines never reach a target.
+Targets leave out the `id:` header line and every anchor line.
 
 ## Commands
 
-| Command | Does |
+| Command | What it does |
 |---|---|
-| `canon check [folder]` | Reports every mistake with its file, line and fix. Writes nothing. |
-| `canon tangle [folder]` | Checks, then writes the targets and the lock. It never deletes a file; it names any target it no longer builds. |
+| `canon check [folder]` | Lists every mistake with its file, line and fix. It writes nothing. |
+| `canon tangle [folder]` | Runs the check, then writes the targets and the lock. It deletes nothing: when an old target is no longer built, it tells you to delete it. |
 | `canon status [folder]` | Reports each target as `current`, `stale`, `edited` or `missing`. |
 
-Each exits with 1 when something is wrong, so `canon status` works as a CI check. Mistakes read like this:
+Each command exits with status 1 when it finds a problem. An error looks like this:
 
 ```
 agents/reviewer.md:5: no file has the id "ground-rule"; did you mean "ground-rules"?
@@ -111,24 +112,24 @@ agents/reviewer.md:5: no file has the id "ground-rule"; did you mean "ground-rul
 
 ## The lock
 
-`canon.lock.json` sits in the output folder. For each target it lists every source and the target lines
-that source filled:
+The lock is `canon.lock.json`, in the output folder. For each target, it lists every source and the
+ranges of target lines that source filled:
 
 ```json
 {"id":"ground-rules","path":"shared/ground-rules.md","hash":"…","lines":[[5,11]]}
 ```
 
-The same sources always give the same lock, byte for byte.
+Tangling the same sources twice gives the same lock, byte for byte.
 
-## Where it is going
+## Planned
 
-Each of these waits for a real file that needs it:
+`canon` adds each of these when a real file needs it:
 
-- **Checked headers:** a schema per kind of file, so a misspelled key fails.
-- **Named values:** define a fact once and use its name in prose everywhere.
-- **Variants:** text kept or dropped per tool, from one source.
+- **Checked headers:** a schema for each kind of file that rejects a misspelled key.
+- **Named values:** define a fact once and refer to it by name in prose.
+- **Variants:** keep or drop text for each tool, from one source.
 - **Pinned includes:** include a file as it was at one hash.
-- **Source ids inside targets,** so an agent can cite where its instructions came from.
+- **Source ids in targets:** the id of each source, written into the target beside its text.
 
 ## Development
 

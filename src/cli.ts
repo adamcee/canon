@@ -30,7 +30,7 @@ const USAGE = `usage: canon <command> [project folder]
 
 const read = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : undefined)
 
-/** Whether a path, with every symbolic link followed, is still inside a folder. */
+/** Check if a path is inside a directory. Follows symbolic links. */
 const within = (folder: string, path: string) =>
 	!relative(realpathSync(folder), realpathSync(path)).startsWith('..')
 

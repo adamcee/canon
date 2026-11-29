@@ -1,4 +1,4 @@
-// Replaces include markers with the text they name. Text is copied line by
+// Replaces includes with the text they name. Text is copied line by
 // line from the source files, and every line remembers which file it came from.
 import type { Block, Problem, Source } from './source.ts'
 
@@ -31,28 +31,26 @@ export function render(source: Source, ctx: Context, stack: string[] = [source.i
 		if (source.removed.has(i)) continue
 		const raw = source.lines[i]
 		const text = i === first ? raw.slice(indent) : raw.replace(leading, '')
-		if (source.markers.has(i)) out.push(...include(source, i, text, ctx, stack))
+		if (source.includes.has(i)) out.push(...include(source, i, text, ctx, stack))
 		else out.push({ text, source: source.id })
 	}
 	return out
 }
 
 function include(source: Source, at: number, text: string, ctx: Context, stack: string[]): Line[] {
-	const marker = source.markers.get(at)!
+	const { id, anchor } = source.includes.get(at)!
 	const fail = (message: string): Line[] => {
 		ctx.problems.push({ file: source.path, line: source.header.length + at + 1, message })
 		return [{ text, source: source.id }]
 	}
 
-	const target = ctx.sources.get(marker.id)
-	if (!target) return fail(`no file has the id "${marker.id}"${suggest(marker.id, ctx.sources.keys())}`)
-	const block = marker.anchor ? target.anchors.get(marker.anchor) : undefined
-	if (marker.anchor && !block) {
-		return fail(
-			`"${marker.id}" has no anchor ^${marker.anchor}${suggest(marker.anchor, target.anchors.keys())}`,
-		)
+	const target = ctx.sources.get(id)
+	if (!target) return fail(`no file has the id "${id}"${suggest(id, ctx.sources.keys())}`)
+	const block = anchor ? target.anchors.get(anchor) : undefined
+	if (anchor && !block) {
+		return fail(`"${id}" has no anchor ^${anchor}${suggest(anchor, target.anchors.keys())}`)
 	}
-	const key = marker.anchor ? `${marker.id}#^${marker.anchor}` : marker.id
+	const key = anchor ? `${id}#^${anchor}` : id
 	if (stack.includes(key)) {
 		return fail(
 			`this include makes a cycle: ${[...stack.slice(stack.indexOf(key)), key].join(' → ')}; remove one of these includes`,
@@ -63,7 +61,7 @@ function include(source: Source, at: number, text: string, ctx: Context, stack: 
 	while (body.length > 0 && isBlank(body[0])) body = body.slice(1)
 	while (body.length > 0 && isBlank(body[body.length - 1])) body = body.slice(0, -1)
 
-	// The first line takes the marker's place; later lines are indented to match it.
+	// The first line takes the include's place; later lines are indented to match it.
 	const prefix = text.slice(0, text.indexOf('![['))
 	const indent = prefix.replace(/\S/g, ' ')
 	const ending = /\r?\n$/.exec(text)?.[0] ?? ''

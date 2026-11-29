@@ -1,5 +1,5 @@
-// Reads one Markdown file: its header, its id, and where its include
-// markers and anchors sit. It only finds positions; it never rewrites text.
+// Reads one Markdown file: its header, its id, and where its includes
+// and anchors sit. It only finds positions; it never rewrites text.
 import type { Nodes } from 'mdast'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import { parse as parseYaml } from 'yaml'
@@ -17,7 +17,7 @@ export interface Block {
 	column: number
 }
 
-export interface Marker {
+export interface Include {
 	id: string
 	anchor?: string
 }
@@ -32,8 +32,8 @@ export interface Source {
 	targetHeader: string[]
 	/** Body lines, each with its line ending. */
 	lines: string[]
-	/** Include markers, by body line. */
-	markers: Map<number, Marker>
+	/** Includes, by body line. */
+	includes: Map<number, Include>
 	/** Named blocks, by anchor name. */
 	anchors: Map<string, Block>
 	/** Body lines left out of every target: the anchor lines. */
@@ -41,7 +41,7 @@ export interface Source {
 }
 
 const ID = /^[\w./-]+$/
-const MARKER = /^!\[\[([\w./-]+)(?:#\^([A-Za-z0-9-]+))?\]\]$/
+const INCLUDE = /^!\[\[([\w./-]+)(?:#\^([A-Za-z0-9-]+))?\]\]$/
 const ANCHOR = /^\^([A-Za-z0-9-]+)$/
 
 /** Splits text into lines and keeps each line's ending, so joining them gives the text back. */
@@ -57,7 +57,7 @@ export function parseSource(path: string, text: string, problems: Problem[]): So
 		header,
 		targetHeader: header,
 		lines: all.slice(header.length),
-		markers: new Map(),
+		includes: new Map(),
 		anchors: new Map(),
 		removed: new Set(),
 	}
@@ -111,7 +111,7 @@ function readId(source: Source, problems: Problem[]): void {
 }
 
 function readBody(source: Source, problems: Problem[]): void {
-	const { lines, markers, anchors, removed } = source
+	const { lines, includes, anchors, removed } = source
 	const problem = (bodyLine: number, message: string) =>
 		problems.push({ file: source.path, line: source.header.length + bodyLine + 1, message })
 
@@ -122,7 +122,7 @@ function readBody(source: Source, problems: Problem[]): void {
 			const oneLine = first === last
 			const lastText = lines[last].slice(oneLine ? node.position.start.column - 1 : 0).trim()
 			const anchor = ANCHOR.exec(lastText)
-			const marker = oneLine ? MARKER.exec(lastText) : null
+			const include = oneLine ? INCLUDE.exec(lastText) : null
 
 			if (anchor) {
 				// As a paragraph's last line it names that paragraph; alone, it names the block before it.
@@ -137,10 +137,10 @@ function readBody(source: Source, problems: Problem[]): void {
 				else anchors.set(anchor[1], block)
 				removed.add(last)
 				if (oneLine && last > 0 && lines[last - 1].trim() === '') removed.add(last - 1)
-			} else if (marker && inQuote) {
-				problem(first, 'an include marker cannot sit inside a block quote; move it out of the quote')
-			} else if (marker) {
-				markers.set(first, { id: marker[1], anchor: marker[2] })
+			} else if (include && inQuote) {
+				problem(first, 'an include cannot sit inside a block quote; move it out of the quote')
+			} else if (include) {
+				includes.set(first, { id: include[1], anchor: include[2] })
 			}
 		}
 		if ('children' in node) {
