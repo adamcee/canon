@@ -159,7 +159,7 @@ describe('an include can name a section by its heading', () => {
 		expect(
 			messages({
 				'src/entry.md':
-					'![[rules#Tones]]\n\n![[rules#Style]]\n\n![[src/plain#Tone]]\n\n![[src/quoted#Quoted]]\n\n![[src/setext#Tone]]\n\n![[rules#Length|length]]\n\n![[rules#Nope|alias]]\n\n![[src/pipe#A | C]]\n',
+					'![[rules#Tones]]\n\n![[rules#Style]]\n\n![[src/plain#Tone]]\n\n![[src/quoted#Quoted]]\n\n![[src/setext#Tone]]\n\n![[rules#Length|length]]\n\n![[rules#Nope|alias]]\n\n![[src/pipe#A | C]]\n\n![[rules#^tone]]\n',
 				'src/rules.md': '---\ncanon-id: rules\n---\n# Rules\n\n## Tone\n\n> ## Quoted\n\n## Length\n',
 				'src/plain.md': 'Text.\n',
 				'src/quoted.md': '> ## Quoted\n\n- ## Listed\n',
@@ -170,6 +170,7 @@ describe('an include can name a section by its heading', () => {
 			'src/entry.md:11: `![[rules#Length|length]]` holds an alias after `|`, which canon does not support; write `![[rules#Length]]`',
 			'src/entry.md:13: "rules" has no heading "Nope|alias"; its headings are "Rules", "Tone" and "Length"',
 			'src/entry.md:15: "src/pipe" has no heading "A | C"; did you mean "A | B"? Its headings are "A | B"',
+			'src/entry.md:17: "rules" has no heading "^tone"; did you mean "Tone"? Its headings are "Rules", "Tone" and "Length"',
 			'src/entry.md:1: "rules" has no heading "Tones"; did you mean "Tone"? Its headings are "Rules", "Tone" and "Length"',
 			'src/entry.md:3: "rules" has no heading "Style"; its headings are "Rules", "Tone" and "Length"',
 			'src/entry.md:5: "src/plain" has no heading "Tone"; it has no top-level headings, so include the whole file',
@@ -185,24 +186,6 @@ describe('an include can name a section by its heading', () => {
 				'src/rules.md': '---\ncanon-id: rules\n---\n## Tone\n\nBe plain.\n\n## Tone\n\nBe kind.\n',
 			}),
 		).toEqual(['src/entry.md:1: "rules" has the heading "Tone" more than once, on lines 4 and 8; rename one'])
-	})
-
-	test('an include that names a `^name` block fails the check and says to name a heading', () => {
-		expect(
-			messages({
-				'src/entry.md': '![[rules#^tone]]\n',
-				'src/rules.md': '---\ncanon-id: rules\n---\nText.\n',
-			}),
-		).toEqual([
-			'src/entry.md:1: `![[rules#^tone]]` names a `^name` block, which canon does not support; name a heading instead, as in `![[rules#Heading]]`',
-		])
-	})
-
-	test('a `^name` line is ordinary text and reaches the target unchanged', () => {
-		const text = 'A paragraph.\n^para\n\n| a |\n|---|\n\n^table\n\nEnd.\n'
-		const result = build({ 'src/entry.md': text })
-		expect(result.problems).toEqual([])
-		expect(result.targets.get('src/entry.md')).toBe(text)
 	})
 })
 

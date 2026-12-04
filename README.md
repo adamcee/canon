@@ -129,9 +129,7 @@ Be brief.
 - **Renaming a heading breaks the includes that name it.** The check reports each one, with the headings
   that file does have.
 
-Obsidian's block names, `^name`, are not supported: an include such as `![[id#^name]]` fails the check, and
-a `^name` line in a file is ordinary text that reaches the target. Obsidian's display names are not
-supported either: `![[id#Heading|text]]` fails the check.
+Obsidian's display names are not supported: `![[id#Heading|text]]` fails the check.
 
 ## Headers
 
