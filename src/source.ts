@@ -2,7 +2,7 @@
 // and anchors sit. It only finds positions; it never rewrites text.
 import type { Nodes } from 'mdast'
 import { fromMarkdown } from 'mdast-util-from-markdown'
-import { parse as parseYaml } from 'yaml'
+import { parse as parseYaml, YAMLParseError } from 'yaml'
 
 export interface Problem {
 	file: string
@@ -28,8 +28,6 @@ export interface Source {
 	text: string
 	/** Header lines as written, `---` lines included. Empty when the file has no header. */
 	header: string[]
-	/** Header lines a target gets: the header without its `id` line. */
-	targetHeader: string[]
 	/** Body lines, each with its line ending. */
 	lines: string[]
 	/** Includes, by body line. */
@@ -41,7 +39,9 @@ export interface Source {
 }
 
 const ID = /^[\w./-]+$/
-const INCLUDE = /^!\[\[([\w./-]+)(?:#\^([A-Za-z0-9-]+))?\]\]$/
+export const INCLUDE = /^!\[\[([\w./-]+)(?:#\^([A-Za-z0-9-]+))?\]\]$/
+/** An id that names an image, as in Obsidian's `![[diagram.png]]`. canon does not embed images. */
+export const IMAGE = /\.(?:png|jpe?g|gif|bmp|svg|webp|avif)$/i
 const ANCHOR = /^\^([A-Za-z0-9-]+)$/
 
 /** Splits text into lines and keeps each line's ending, so joining them gives the text back. */
@@ -55,13 +55,12 @@ export function parseSource(path: string, text: string, problems: Problem[]): So
 		id: path.replace(/\.md$/, ''),
 		text,
 		header,
-		targetHeader: header,
 		lines: all.slice(header.length),
 		includes: new Map(),
 		anchors: new Map(),
 		removed: new Set(),
 	}
-	readId(source, problems)
+	readHeader(source, problems)
 	readBody(source, problems)
 	return source
 }
@@ -72,42 +71,42 @@ function splitHeader(lines: string[]): string[] {
 	return close > 0 ? lines.slice(0, close + 1) : []
 }
 
-const tryYaml = (text: string): unknown => {
-	try {
-		return parseYaml(text)
-	} catch {
-		return undefined
-	}
-}
-
-function readId(source: Source, problems: Problem[]): void {
+/** Reads the header keys that belong to canon: those that start with `canon-`. Every other key is left alone. */
+function readHeader(source: Source, problems: Problem[]): void {
 	const { header, path } = source
 	if (header.length === 0) return
-	const data = tryYaml(header.slice(1, -1).join('')) ?? {}
+	const problem = (line: number, message: string) => {
+		problems.push({ file: path, line, message })
+	}
+	let data: unknown
+	try {
+		data = parseYaml(header.slice(1, -1).join('')) ?? {}
+	} catch (error) {
+		// The YAML starts on the file's second line, after the opening `---`.
+		const line = error instanceof YAMLParseError ? (error.linePos?.[0].line ?? 0) + 1 : 1
+		const reason = String((error as Error).message).split(' at line')[0]
+		problem(line, `the header is not valid YAML (${reason[0].toLowerCase()}${reason.slice(1)}); fix it`)
+		return
+	}
 	if (typeof data !== 'object' || Array.isArray(data)) {
-		problems.push({
-			file: path,
-			line: 1,
-			message: 'the header is not a list of `key: value` lines; fix its YAML',
-		})
+		problem(1, 'the header is not a list of `key: value` lines; fix its YAML')
 		return
 	}
-	if (!('id' in data)) return
-
-	// The id must sit on one line of its own, so that line can be cut by text.
-	const at = header.findIndex((line) => line.startsWith('id:'))
-	const onOneLine = at > 0 && (tryYaml(header[at]) as { id?: unknown } | undefined)?.id === data.id
-	if (typeof data.id !== 'string' || !ID.test(data.id) || !onOneLine) {
-		problems.push({
-			file: path,
-			line: Math.max(at, 0) + 1,
-			message: 'write the id on one line as `id: name`, using letters, digits, ".", "-", "_" and "/"',
-		})
-		return
+	const lineOf = (key: string) => header.findIndex((line) => line.startsWith(`${key}:`)) + 1 || 1
+	for (const [key, value] of Object.entries(data as object)) {
+		if (!key.startsWith('canon-')) continue
+		if (key !== 'canon-id') {
+			problem(lineOf(key), `unknown header key "${key}"; the only canon key is canon-id`)
+		} else if (typeof value === 'string' && ID.test(value)) {
+			source.id = value
+		} else if (typeof value === 'number' || typeof value === 'boolean') {
+			// YAML reads `42` or `true` as a value that is not text; quotes keep it as written.
+			const written = header[lineOf(key) - 1].slice(`${key}:`.length).trim()
+			problem(lineOf(key), `write the id in quotes, as in \`canon-id: "${written}"\``)
+		} else {
+			problem(lineOf(key), 'write the id as `canon-id: name`, using letters, digits, ".", "-", "_" and "/"')
+		}
 	}
-	source.id = data.id
-	const rest = header.filter((_, i) => i !== at)
-	source.targetHeader = rest.slice(1, -1).some((line) => line.trim() !== '') ? rest : []
 }
 
 function readBody(source: Source, problems: Problem[]): void {
@@ -139,7 +138,7 @@ function readBody(source: Source, problems: Problem[]): void {
 				if (oneLine && last > 0 && lines[last - 1].trim() === '') removed.add(last - 1)
 			} else if (include && inQuote) {
 				problem(first, 'an include cannot sit inside a block quote; move it out of the quote')
-			} else if (include) {
+			} else if (include && !IMAGE.test(include[1])) {
 				includes.set(first, { id: include[1], anchor: include[2] })
 			}
 		}

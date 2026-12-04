@@ -66,7 +66,10 @@ out: dist
 | `canon` | The version of this format. Use `1`. |
 | `sources` | The folders that hold files you can include. |
 | `targets` | Patterns that choose which sources to build. Each target keeps its path under `out`. |
-| `out` | The output folder. `canon` writes only to this folder. |
+| `out` | The output folder. `canon` writes only to this folder, and never through a symbolic link. |
+
+`canon` reads UTF-8 files only. A source or `canon.yaml` in another encoding fails the check; convert it
+to UTF-8.
 
 ## Includes
 
@@ -77,13 +80,16 @@ To include text, write an **include**: a file's id between `![[` and `]]`.
 | `![[id]]` | The body of the file with that id |
 | `![[id#^name]]` | The block called `name` in that file |
 
-- **Put each include on its own line,** with a blank line above and below. `canon` leaves an include inside
-  a sentence or a code block as it is.
-- **A file's id** is the `id:` key in its header. A file with no `id:` key uses its path, minus `.md`.
-  An include by id still works after you move the file.
+- **Put each include on its own line,** with a blank line above and below. Any other `![[` outside code
+  fails the check: an include inside a sentence, a heading, a table or an HTML block, or a misspelled one.
+  To keep `![[` as text in the body, put it in backticks. A header cannot hold `![[` at all.
+- **A file's id** is the `canon-id:` key in its header. A file with no `canon-id:` key uses its path, minus
+  `.md`. An include by id still works after you move the file.
 - **Includes can nest.** An indented include indents the text it brings in, such as an include inside a
   list item.
 - **Includes use Obsidian's embed syntax.** Obsidian shows the included text when it previews a source.
+  Image embeds such as `![[diagram.png]]` are not supported yet
+  ([#7](https://github.com/adamcee/canon/issues/7)); use a Markdown image, `![text](diagram.png)`.
 
 To name a block, put an anchor on the line after it:
 
@@ -94,7 +100,13 @@ To name a block, put an anchor on the line after it:
 ^tone
 ```
 
-Targets leave out the `id:` header line and every anchor line.
+Targets leave out every anchor line.
+
+## Headers
+
+`canon` reads only the header keys that start with `canon-`, and the only one is `canon-id`. Every other
+key, a plain `id:` included, is left to the tools that read your files. A target keeps its source's header
+as written, `canon-id:` line included. A header that is not valid YAML fails the check.
 
 ## Commands
 

@@ -1,11 +1,15 @@
 // Replaces includes with the text they name. Text is copied line by
 // line from the source files, and every line remembers which file it came from.
-import type { Block, Problem, Source } from './source.ts'
+import type { Nodes } from 'mdast'
+import { fromMarkdown } from 'mdast-util-from-markdown'
+import { type Block, IMAGE, INCLUDE, type Problem, type Source } from './source.ts'
 
 export interface Line {
 	text: string
 	/** The id of the file this line's text came from. */
 	source: string
+	/** The line number in that file, 1-based. */
+	line: number
 }
 
 export interface Context {
@@ -32,16 +36,17 @@ export function render(source: Source, ctx: Context, stack: string[] = [source.i
 		const raw = source.lines[i]
 		const text = i === first ? raw.slice(indent) : raw.replace(leading, '')
 		if (source.includes.has(i)) out.push(...include(source, i, text, ctx, stack))
-		else out.push({ text, source: source.id })
+		else out.push({ text, source: source.id, line: source.header.length + i + 1 })
 	}
 	return out
 }
 
 function include(source: Source, at: number, text: string, ctx: Context, stack: string[]): Line[] {
 	const { id, anchor } = source.includes.get(at)!
+	const line = source.header.length + at + 1
 	const fail = (message: string): Line[] => {
-		ctx.problems.push({ file: source.path, line: source.header.length + at + 1, message })
-		return [{ text, source: source.id }]
+		ctx.problems.push({ file: source.path, line, message })
+		return [{ text, source: source.id, line }]
 	}
 
 	const target = ctx.sources.get(id)
@@ -68,8 +73,62 @@ function include(source: Source, at: number, text: string, ctx: Context, stack: 
 	return body.map((line, i) => {
 		const lead = i === 0 ? prefix : isBlank(line) ? '' : indent
 		const rest = i === body.length - 1 ? line.text.replace(/\r?\n$/, '') + ending : line.text
-		return { text: lead + rest, source: line.source }
+		return { text: lead + rest, source: line.source, line: line.line }
 	})
+}
+
+/**
+ * Reports every `![[` left outside code in a rendered file: its header lines, then its body lines.
+ * It runs on the text a target gets, so an include that was not expanded never reaches a target unnoticed.
+ * The body is parsed on its own, as tools that read the target set the header aside first.
+ */
+export function reportLeftovers(header: Line[], body: Line[], ctx: Context): void {
+	const code: [number, number][] = []
+	const visit = (node: Nodes): void => {
+		if ((node.type === 'code' || node.type === 'inlineCode') && node.position) {
+			code.push([node.position.start.offset!, node.position.end.offset!])
+		}
+		if ('children' in node) for (const child of node.children) visit(child)
+	}
+	visit(fromMarkdown(body.map((line) => line.text).join('')))
+
+	// A line that already has a problem, such as an include of a missing file, needs no second one.
+	const reported = new Set(ctx.problems.map((p) => `${p.file}:${p.line}`))
+	const check = (line: Line, inCode: (at: number) => boolean, message = leftover) => {
+		const file = ctx.sources.get(line.source)!.path
+		for (let at = line.text.indexOf('![['); at !== -1; at = line.text.indexOf('![[', at + 1)) {
+			if (inCode(at) || reported.has(`${file}:${line.line}`)) continue
+			ctx.problems.push({ file, line: line.line, message: message(line.text.slice(at)) })
+		}
+	}
+	// A header holds no code, and a line of its own would break its YAML, so the only fix is to remove it.
+	for (const line of header)
+		check(
+			line,
+			() => false,
+			() => 'a header cannot hold `![[`; remove it',
+		)
+	let offset = 0
+	for (const line of body) {
+		check(line, (at) => code.some(([start, end]) => offset + at >= start && offset + at < end))
+		offset += line.text.length
+	}
+}
+
+/** The message for a `![[` that is not expanded. `rest` is the text from `![[` on. */
+function leftover(rest: string): string {
+	const text = rest.replace(/\r?\n$/, '')
+	const close = text.indexOf(']]')
+	const embed = close === -1 ? text.trimEnd() : text.slice(0, close + 2)
+	// Obsidian writes an image's size after a `|`, as in `![[diagram.png|300]]`.
+	const name = embed.slice(3, -2).split('|')[0]
+	if (close !== -1 && IMAGE.test(name)) {
+		return `\`${embed}\` is an image embed, which canon does not support yet; use a Markdown image, such as \`![text](${name})\``
+	}
+	if (INCLUDE.test(embed)) {
+		return `\`${embed}\` is not expanded, because an include must stand alone; give it a line of its own with a blank line above and below, or put it in backticks to keep it as text`
+	}
+	return `\`${embed}\` is not an include: write \`![[id]]\` or \`![[id#^name]]\`, with an id of letters, digits, ".", "-", "_" and "/"; or put it in backticks to keep it as text`
 }
 
 function suggest(name: string, known: Iterable<string>): string {

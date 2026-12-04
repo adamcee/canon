@@ -1,0 +1,23 @@
+# Runs Biome, the type check and the tests on every pull request and every push to main.
+# GitHub-hosted runners only: a self-hosted runner would run code from any fork's pull request on that machine.
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check

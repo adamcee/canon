@@ -1,5 +1,5 @@
 ---
-id: core-mandates
+canon-id: core-mandates
 ---
 # Core Mandates (Universal Goldfish Context)
 
