@@ -99,6 +99,10 @@ function readHeader(source: Source, problems: Problem[]): void {
 			problem(lineOf(key), `unknown header key "${key}"; the only canon key is canon-id`)
 		} else if (typeof value === 'string' && ID.test(value)) {
 			source.id = value
+		} else if (typeof value === 'number' || typeof value === 'boolean') {
+			// YAML reads `42` or `true` as a value that is not text; quotes keep it as written.
+			const written = header[lineOf(key) - 1].slice(`${key}:`.length).trim()
+			problem(lineOf(key), `write the id in quotes, as in \`canon-id: "${written}"\``)
 		} else {
 			problem(lineOf(key), 'write the id as `canon-id: name`, using letters, digits, ".", "-", "_" and "/"')
 		}

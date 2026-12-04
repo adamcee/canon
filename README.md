@@ -68,7 +68,8 @@ out: dist
 | `targets` | Patterns that choose which sources to build. Each target keeps its path under `out`. |
 | `out` | The output folder. `canon` writes only to this folder, and never through a symbolic link. |
 
-`canon` reads UTF-8 files only. A source in another encoding fails the check; convert it to UTF-8.
+`canon` reads UTF-8 files only. A source or `canon.yaml` in another encoding fails the check; convert it
+to UTF-8.
 
 ## Includes
 
@@ -81,7 +82,7 @@ To include text, write an **include**: a file's id between `![[` and `]]`.
 
 - **Put each include on its own line,** with a blank line above and below. Any other `![[` outside code
   fails the check: an include inside a sentence, a heading, a table or an HTML block, or a misspelled one.
-  To keep `![[` as text, put it in backticks.
+  To keep `![[` as text in the body, put it in backticks. A header cannot hold `![[` at all.
 - **A file's id** is the `canon-id:` key in its header. A file with no `canon-id:` key uses its path, minus
   `.md`. An include by id still works after you move the file.
 - **Includes can nest.** An indented include indents the text it brings in, such as an include inside a

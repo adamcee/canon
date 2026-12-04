@@ -1,9 +1,10 @@
-# Runs Biome, the type check and the tests on every push and pull request.
+# Runs Biome, the type check and the tests on every pull request and every push to main.
 # GitHub-hosted runners only: a self-hosted runner would run code from any fork's pull request on that machine.
 name: check
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:

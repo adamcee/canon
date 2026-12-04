@@ -94,14 +94,20 @@ export function reportLeftovers(header: Line[], body: Line[], ctx: Context): voi
 
 	// A line that already has a problem, such as an include of a missing file, needs no second one.
 	const reported = new Set(ctx.problems.map((p) => `${p.file}:${p.line}`))
-	const check = (line: Line, inCode: (at: number) => boolean) => {
+	const check = (line: Line, inCode: (at: number) => boolean, message = leftover) => {
 		const file = ctx.sources.get(line.source)!.path
 		for (let at = line.text.indexOf('![['); at !== -1; at = line.text.indexOf('![[', at + 1)) {
 			if (inCode(at) || reported.has(`${file}:${line.line}`)) continue
-			ctx.problems.push({ file, line: line.line, message: leftover(line.text.slice(at)) })
+			ctx.problems.push({ file, line: line.line, message: message(line.text.slice(at)) })
 		}
 	}
-	for (const line of header) check(line, () => false)
+	// A header holds no code, and a line of its own would break its YAML, so the only fix is to remove it.
+	for (const line of header)
+		check(
+			line,
+			() => false,
+			() => 'a header cannot hold `![[`; remove it',
+		)
 	let offset = 0
 	for (const line of body) {
 		check(line, (at) => code.some(([start, end]) => offset + at >= start && offset + at < end))
@@ -114,7 +120,8 @@ function leftover(rest: string): string {
 	const text = rest.replace(/\r?\n$/, '')
 	const close = text.indexOf(']]')
 	const embed = close === -1 ? text.trimEnd() : text.slice(0, close + 2)
-	const name = embed.slice(3, -2)
+	// Obsidian writes an image's size after a `|`, as in `![[diagram.png|300]]`.
+	const name = embed.slice(3, -2).split('|')[0]
 	if (close !== -1 && IMAGE.test(name)) {
 		return `\`${embed}\` is an image embed, which canon does not support yet; use a Markdown image, such as \`![text](${name})\``
 	}

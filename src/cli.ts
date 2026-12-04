@@ -58,13 +58,31 @@ function badLine(bytes: Buffer): number {
 	}
 }
 
+/**
+ * Reads a file of the project as UTF-8, and reports a problem when it is not valid UTF-8.
+ * Valid UTF-8 decodes and encodes back to the same bytes, so hashes of the text are hashes of the file.
+ * A file that is not UTF-8 still gives its text, so includes of its id do not add false problems.
+ */
+function readUtf8(root: string, path: string, problems: Problem[]): string {
+	const bytes = readFileSync(join(root, path))
+	if (!isUtf8(bytes)) {
+		problems.push({
+			file: path,
+			line: badLine(bytes),
+			message: 'this file is not valid UTF-8; canon reads UTF-8 only, so convert the file to UTF-8',
+		})
+	}
+	return bytes.toString('utf8')
+}
+
 function load(root: string): { config?: Config; result?: Result; problems: Problem[] } {
 	const problems: Problem[] = []
-	const configText = read(join(root, CONFIG_FILE))
-	if (configText === undefined) {
+	if (!existsSync(join(root, CONFIG_FILE))) {
 		problems.push({ file: CONFIG_FILE, line: 1, message: `no ${CONFIG_FILE} in ${root}; create one` })
 		return { problems }
 	}
+	const configText = readUtf8(root, CONFIG_FILE, problems)
+	if (problems.length > 0) return { problems }
 	const config = readConfig(configText, problems)
 	if (!config) return { problems }
 
@@ -85,17 +103,7 @@ function load(root: string): { config?: Config; result?: Result; problems: Probl
 				})
 				continue
 			}
-			const bytes = readFileSync(join(root, path))
-			if (!isUtf8(bytes)) {
-				problems.push({
-					file: path,
-					line: badLine(bytes),
-					message: 'this file is not valid UTF-8; canon reads UTF-8 only, so convert the file to UTF-8',
-				})
-			}
-			// Valid UTF-8 decodes and encodes back to the same bytes, so hashes of the text are hashes of the file.
-			// A file that is not UTF-8 is still read, so includes of its id do not add false problems.
-			files.set(path, bytes.toString('utf8'))
+			files.set(path, readUtf8(root, path, problems))
 		}
 	}
 	const result = tangle(config, files)
@@ -137,10 +145,12 @@ function main(): number {
 
 	// tangle: write the targets and the lock. It never deletes; it names files the last run wrote and this one did not.
 	const paths = [...result.targets.keys(), LOCK_FILE]
-	const link = paths.map((path) => firstLink(root, posix.join(config.out, path))).find(Boolean)
+	const outPaths = paths.map((path) => posix.join(config.out, path))
+	const link = outPaths.map((path) => firstLink(root, path)).find(Boolean)
 	if (link) {
+		const kind = outPaths.includes(link) ? 'file' : 'folder'
 		console.error(
-			`${link}:1: this is a symbolic link, and canon does not write through links; replace it with a real folder`,
+			`${link}:1: this is a symbolic link, and canon does not write through links; replace it with a real ${kind}`,
 		)
 		return 1
 	}

@@ -113,7 +113,11 @@ describe('every `![[` outside code that is not expanded fails the check', () => 
 		['an include in a heading', '# ![[src/a]]\n', [`1: \`![[src/a]]\` ${alone}`]],
 		['an include in a table cell', '| x |\n|---|\n| ![[src/a]] |\n', [`3: \`![[src/a]]\` ${alone}`]],
 		['an include in an HTML block', '<div>\n![[src/a]]\n</div>\n', [`2: \`![[src/a]]\` ${alone}`]],
-		['an include in the header', '---\nnote: "![[src/a]]"\n---\nText.\n', [`2: \`![[src/a]]\` ${alone}`]],
+		[
+			'an include in the header',
+			'---\nnote: "![[src/a]]"\n---\nText.\n',
+			['2: a header cannot hold `![[`; remove it'],
+		],
 		[
 			'an include after a header that holds a code fence',
 			'---\nnote: |\n  ```\n---\nSee ![[src/a]].\n',
@@ -127,6 +131,13 @@ describe('every `![[` outside code that is not expanded fails the check', () => 
 			'![[diagram.png]]\n',
 			[
 				'1: `![[diagram.png]]` is an image embed, which canon does not support yet; use a Markdown image, such as `![text](diagram.png)`',
+			],
+		],
+		[
+			'an image embed with a size',
+			'![[diagram.png|300]]\n',
+			[
+				'1: `![[diagram.png|300]]` is an image embed, which canon does not support yet; use a Markdown image, such as `![text](diagram.png)`',
 			],
 		],
 		[
@@ -186,6 +197,12 @@ describe('canon reads only header keys that start with `canon-`', () => {
 		expect(
 			messages({ 'src/entry.md': '![[rules]]\n', 'src/rules.md': '---\nid: rules\n---\nBe kind.\n' }),
 		).toEqual(['src/entry.md:1: no file has the id "rules"; check the spelling'])
+	})
+
+	test('a `canon-id` that YAML reads as a number must be written in quotes', () => {
+		expect(messages({ 'src/entry.md': '---\ncanon-id: 42\n---\nText.\n' })).toEqual([
+			'src/entry.md:2: write the id in quotes, as in `canon-id: "42"`',
+		])
 	})
 
 	test('a bad `canon-id` and an unknown `canon-` key fail the check', () => {

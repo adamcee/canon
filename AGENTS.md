@@ -9,7 +9,8 @@
 
 ## Rules
 
-- **Test on real things.** Tests write real files and run the real command line. Nothing is mocked or faked.
+- **Test on real things, with nothing faked.** End-to-end tests run the real command line on real files in a
+  temporary folder. Core tests call `tangle()` with file text.
 - **Fail loudly.** Every problem message names the file, the line and the fix. Nothing is skipped or
   dropped without a message.
 - **Comments say why,** in short, plain sentences. A comment never names a person and never holds history;
