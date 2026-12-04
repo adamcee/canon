@@ -123,11 +123,6 @@ function readBody(source: Source, problems: Problem[]): void {
 		if (include && !IMAGE.test(include[1])) {
 			if (inQuote) {
 				problem(at, 'an include cannot sit inside a block quote; move it out of the quote')
-			} else if (include[2]?.startsWith('^')) {
-				problem(
-					at,
-					`\`${include[0]}\` names a \`^name\` block, which canon does not support; name a heading instead, as in \`![[${include[1]}#Heading]]\``,
-				)
 			} else {
 				includes.set(at, { id: include[1], heading: include[2] })
 			}
