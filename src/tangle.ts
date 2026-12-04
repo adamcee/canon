@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { posix } from 'node:path'
 import { parse as parseYaml } from 'yaml'
-import { type Line, render } from './expand.ts'
+import { type Line, render, reportLeftovers } from './expand.ts'
 import { type Problem, parseSource, type Source } from './source.ts'
 
 export const CONFIG_FILE = 'canon.yaml'
@@ -41,7 +41,7 @@ export interface Result {
 
 export type State = 'current' | 'stale' | 'edited' | 'missing'
 
-const hash = (text: string) => createHash('sha256').update(text).digest('hex')
+const hash = (text: string | Uint8Array) => createHash('sha256').update(text).digest('hex')
 
 export function readConfig(text: string, problems: Problem[]): Config | undefined {
 	const fail = (message: string) => {
@@ -113,18 +113,20 @@ export function tangle(config: Config, files: Map<string, string>): Result {
 	const targets = new Map<string, string>()
 	const lock: LockTarget[] = []
 	for (const source of sources.values()) {
-		// Every source is rendered, so a mistake in a file no target uses is still reported.
-		const used = new Set<string>()
-		const body = render(source, { sources, problems, used })
+		// Every source is rendered and checked, so a mistake in a file no target uses is still reported.
+		const ctx = { sources, problems, used: new Set<string>() }
+		const header: Line[] = source.header.map((text, i) => ({ text, source: source.id, line: i + 1 }))
+		const body = render(source, ctx)
+		reportLeftovers(header, body, ctx)
 		if (!config.targets.some((pattern) => posix.matchesGlob(source.path, pattern))) continue
 
-		const lines: Line[] = [...source.targetHeader.map((text) => ({ text, source: source.id })), ...body]
+		const lines = [...header, ...body]
 		const text = lines.map((line) => line.text).join('')
 		targets.set(source.path, text)
 		lock.push({
 			path: source.path,
 			hash: hash(text),
-			sources: [...used].sort().map((id) => {
+			sources: [...ctx.used].sort().map((id) => {
 				const from = sources.get(id)!
 				return { id, path: from.path, hash: hash(from.text), lines: ranges(lines, id) }
 			}),
@@ -181,7 +183,7 @@ export function lockText(lock: LockTarget[]): string {
  */
 export function status(
 	result: Result,
-	written: Map<string, string>,
+	written: Map<string, string | Uint8Array>,
 	oldLock: string | undefined,
 ): Map<string, State> {
 	const old = new Map<string, LockTarget>()
