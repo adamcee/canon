@@ -8,7 +8,7 @@ write the paragraph in one file and include it in the others.
 
 ## What it does
 
-You write **source** files. A source can include all of another file, or one named block of it:
+You write **source** files. A source can include all of another file, or one section of it:
 
 ```markdown
 ---
@@ -78,7 +78,7 @@ To include text, write an **include**: a file's id between `![[` and `]]`.
 | You write | The target gets |
 |---|---|
 | `![[id]]` | The body of the file with that id |
-| `![[id#^name]]` | The block called `name` in that file |
+| `![[id#Heading]]` | The section under that heading in that file |
 
 - **Put each include on its own line,** with a blank line above and below. Any other `![[` outside code
   fails the check: an include inside a sentence, a heading, a table or an HTML block, or a misspelled one.
@@ -91,16 +91,44 @@ To include text, write an **include**: a file's id between `![[` and `]]`.
   Image embeds such as `![[diagram.png]]` are not supported yet
   ([#7](https://github.com/adamcee/canon/issues/7)); use a Markdown image, `![text](diagram.png)`.
 
-To name a block, put an anchor on the line after it:
+### Sections
+
+A section is a heading and every line under it, up to the next heading of the same or a higher level, or
+the end of the file. Its subsections come with it. In this file, `![[style#Tone]]` brings in the `## Tone`
+heading, its text and the `### Examples` subsection, and stops before `## Length`:
 
 ```markdown
-- Be brief.
-- Be plain.
+---
+canon-id: style
+---
+# Style
 
-^tone
+## Tone
+
+Be plain.
+
+### Examples
+
+Say "use", not "utilize".
+
+## Length
+
+Be brief.
 ```
 
-Targets leave out every anchor line.
+- **Write the heading text exactly as it is in the file,** markup included: ``## The `check` command`` is
+  named ``![[id#The `check` command]]``. A heading that holds `]]` cannot be named.
+- **Both heading forms work:** `#` headings, and a line of text underlined with `===` or `---`.
+- **Only headings at the top level start a section.** A heading inside a list item or a block quote does
+  not.
+- **The section comes in as written,** heading included. `canon` does not change its heading level.
+- **A heading must be unique in its file to be included.** When two headings have the same text, an
+  include that names them fails the check; rename one.
+- **Renaming a heading breaks the includes that name it.** The check reports each one, with the headings
+  that file does have.
+
+Obsidian's block names, `^name`, are not supported: an include such as `![[id#^name]]` fails the check, and
+a `^name` line in a file is ordinary text that reaches the target.
 
 ## Headers
 

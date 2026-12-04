@@ -1,5 +1,5 @@
 // Reads one Markdown file: its header, its id, and where its includes
-// and anchors sit. It only finds positions; it never rewrites text.
+// and sections sit. It only finds positions; it never rewrites text.
 import type { Nodes } from 'mdast'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import { parse as parseYaml, YAMLParseError } from 'yaml'
@@ -10,16 +10,16 @@ export interface Problem {
 	message: string
 }
 
-/** A stretch of body lines (0-based, inclusive) and the column its text starts at. */
-export interface Block {
+/** A heading and the body lines (0-based, inclusive) of its section, from the heading line on. */
+export interface Section {
+	heading: string
 	first: number
 	last: number
-	column: number
 }
 
 export interface Include {
 	id: string
-	anchor?: string
+	heading?: string
 }
 
 export interface Source {
@@ -32,17 +32,15 @@ export interface Source {
 	lines: string[]
 	/** Includes, by body line. */
 	includes: Map<number, Include>
-	/** Named blocks, by anchor name. */
-	anchors: Map<string, Block>
-	/** Body lines left out of every target: the anchor lines. */
-	removed: Set<number>
+	/** Sections, in file order. Two can share a heading. */
+	sections: Section[]
 }
 
 const ID = /^[\w./-]+$/
-export const INCLUDE = /^!\[\[([\w./-]+)(?:#\^([A-Za-z0-9-]+))?\]\]$/
+/** An include: `![[id]]`, or `![[id#Heading]]` with a heading that holds no `]]`. */
+export const INCLUDE = /^!\[\[([\w./-]+)(?:#((?:(?!\]\]).)+))?\]\]$/
 /** An id that names an image, as in Obsidian's `![[diagram.png]]`. canon does not embed images. */
 export const IMAGE = /\.(?:png|jpe?g|gif|bmp|svg|webp|avif)$/i
-const ANCHOR = /^\^([A-Za-z0-9-]+)$/
 
 /** Splits text into lines and keeps each line's ending, so joining them gives the text back. */
 export const splitLines = (text: string): string[] => (text === '' ? [] : text.split(/(?<=\n)/))
@@ -57,8 +55,7 @@ export function parseSource(path: string, text: string, problems: Problem[]): So
 		header,
 		lines: all.slice(header.length),
 		includes: new Map(),
-		anchors: new Map(),
-		removed: new Set(),
+		sections: [],
 	}
 	readHeader(source, problems)
 	readBody(source, problems)
@@ -110,42 +107,51 @@ function readHeader(source: Source, problems: Problem[]): void {
 }
 
 function readBody(source: Source, problems: Problem[]): void {
-	const { lines, includes, anchors, removed } = source
+	const { lines, includes } = source
+	const body = lines.join('')
 	const problem = (bodyLine: number, message: string) =>
 		problems.push({ file: source.path, line: source.header.length + bodyLine + 1, message })
 
-	const visit = (node: Nodes, siblings: Nodes[], index: number, inQuote: boolean): void => {
-		if (node.type === 'paragraph' && node.position) {
-			const first = node.position.start.line - 1
-			const last = node.position.end.line - 1
-			const oneLine = first === last
-			const lastText = lines[last].slice(oneLine ? node.position.start.column - 1 : 0).trim()
-			const anchor = ANCHOR.exec(lastText)
-			const include = oneLine ? INCLUDE.exec(lastText) : null
-
-			if (anchor) {
-				// As a paragraph's last line it names that paragraph; alone, it names the block before it.
-				const before = siblings[index - 1]?.position
-				const block: Block | undefined = !oneLine
-					? { first, last: last - 1, column: node.position.start.column }
-					: before && { first: before.start.line - 1, last: before.end.line - 1, column: before.start.column }
-				if (!block)
-					problem(last, `the anchor ^${anchor[1]} names nothing; put it on the line after the block it names`)
-				else if (anchors.has(anchor[1]))
-					problem(last, `the anchor ^${anchor[1]} is used twice in this file; rename one`)
-				else anchors.set(anchor[1], block)
-				removed.add(last)
-				if (oneLine && last > 0 && lines[last - 1].trim() === '') removed.add(last - 1)
-			} else if (include && inQuote) {
-				problem(first, 'an include cannot sit inside a block quote; move it out of the quote')
-			} else if (include && !IMAGE.test(include[1])) {
-				includes.set(first, { id: include[1], anchor: include[2] })
+	const visit = (node: Nodes, inQuote: boolean): void => {
+		const { start, end } = node.position!
+		const at = start.line - 1
+		const include =
+			node.type === 'paragraph' && start.line === end.line
+				? INCLUDE.exec(lines[at].slice(start.column - 1).trim())
+				: null
+		// Anything else with `![[` in it is reported once the target is rendered.
+		if (include && !IMAGE.test(include[1])) {
+			if (inQuote) {
+				problem(at, 'an include cannot sit inside a block quote; move it out of the quote')
+			} else if (include[2]?.startsWith('^')) {
+				problem(
+					at,
+					`\`${include[0]}\` names a \`^name\` block, which canon does not support; name a heading instead, as in \`![[${include[1]}#Heading]]\``,
+				)
+			} else {
+				includes.set(at, { id: include[1], heading: include[2] })
 			}
 		}
 		if ('children' in node) {
-			const quoted = inQuote || node.type === 'blockquote'
-			for (const [i, child] of node.children.entries()) visit(child, node.children, i, quoted)
+			for (const child of node.children) visit(child, inQuote || node.type === 'blockquote')
 		}
 	}
-	visit(fromMarkdown(lines.join('')), [], 0, false)
+	const root = fromMarkdown(body)
+	visit(root, false)
+
+	// Only headings at the top level start a section; one inside a list or a quote does not.
+	const headings = root.children.filter((node) => node.type === 'heading')
+	source.sections = headings
+		.map((node, i) => {
+			const next = headings.slice(i + 1).find((later) => later.depth <= node.depth)
+			const [start, end] = [node.children[0]?.position, node.children.at(-1)?.position]
+			return {
+				// The heading's text exactly as written, markup included.
+				heading: start && end ? body.slice(start.start.offset, end.end.offset) : '',
+				first: node.position!.start.line - 1,
+				last: next ? next.position!.start.line - 2 : lines.length - 1,
+			}
+		})
+		// An empty heading can still end a section, but no include can name it.
+		.filter((section) => section.heading !== '')
 }

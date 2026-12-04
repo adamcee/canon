@@ -2,7 +2,7 @@
 // line from the source files, and every line remembers which file it came from.
 import type { Nodes } from 'mdast'
 import { fromMarkdown } from 'mdast-util-from-markdown'
-import { type Block, IMAGE, INCLUDE, type Problem, type Source } from './source.ts'
+import { IMAGE, INCLUDE, type Problem, type Section, type Source } from './source.ts'
 
 export interface Line {
 	text: string
@@ -21,20 +21,17 @@ export interface Context {
 
 const isBlank = (line: Line) => line.text.trim() === ''
 
-/** Renders a file's body, or one block of it, with every include replaced. */
-export function render(source: Source, ctx: Context, stack: string[] = [source.id], block?: Block): Line[] {
+/** Renders a file's body, or one section of it, with every include replaced. */
+export function render(
+	source: Source,
+	ctx: Context,
+	stack: string[] = [source.id],
+	section?: Section,
+): Line[] {
 	ctx.used.add(source.id)
-	const first = block?.first ?? 0
-	const last = block?.last ?? source.lines.length - 1
-	// A block that sits indented, as inside a list item, loses that indentation.
-	const indent = (block?.column ?? 1) - 1
-	const leading = new RegExp(`^[ \\t]{0,${indent}}`)
-
 	const out: Line[] = []
-	for (let i = first; i <= last; i++) {
-		if (source.removed.has(i)) continue
-		const raw = source.lines[i]
-		const text = i === first ? raw.slice(indent) : raw.replace(leading, '')
+	for (let i = section?.first ?? 0; i <= (section?.last ?? source.lines.length - 1); i++) {
+		const text = source.lines[i]
 		if (source.includes.has(i)) out.push(...include(source, i, text, ctx, stack))
 		else out.push({ text, source: source.id, line: source.header.length + i + 1 })
 	}
@@ -42,7 +39,7 @@ export function render(source: Source, ctx: Context, stack: string[] = [source.i
 }
 
 function include(source: Source, at: number, text: string, ctx: Context, stack: string[]): Line[] {
-	const { id, anchor } = source.includes.get(at)!
+	const { id, heading } = source.includes.get(at)!
 	const line = source.header.length + at + 1
 	const fail = (message: string): Line[] => {
 		ctx.problems.push({ file: source.path, line, message })
@@ -51,18 +48,28 @@ function include(source: Source, at: number, text: string, ctx: Context, stack: 
 
 	const target = ctx.sources.get(id)
 	if (!target) return fail(`no file has the id "${id}"${suggest(id, ctx.sources.keys())}`)
-	const block = anchor ? target.anchors.get(anchor) : undefined
-	if (anchor && !block) {
-		return fail(`"${id}" has no anchor ^${anchor}${suggest(anchor, target.anchors.keys())}`)
+	// An include with no heading takes the whole file, so it looks for no section.
+	const found = heading === undefined ? [] : target.sections.filter((section) => section.heading === heading)
+	if (heading !== undefined && found.length === 0) {
+		const known = [...new Set(target.sections.map((section) => section.heading))]
+		const hint =
+			known.length === 0
+				? '; it has no headings, so include the whole file'
+				: suggest(heading, known, `; its headings are ${list(known.map((h) => `"${h}"`))}`)
+		return fail(`"${id}" has no heading "${heading}"${hint}`)
 	}
-	const key = anchor ? `${id}#^${anchor}` : id
+	if (found.length > 1) {
+		const lines = found.map((section) => target.header.length + section.first + 1)
+		return fail(`"${id}" has the heading "${heading}" more than once, on lines ${list(lines)}; rename one`)
+	}
+	const key = heading === undefined ? id : `${id}#${heading}`
 	if (stack.includes(key)) {
 		return fail(
 			`this include makes a cycle: ${[...stack.slice(stack.indexOf(key)), key].join(' → ')}; remove one of these includes`,
 		)
 	}
 
-	let body = render(target, ctx, [...stack, key], block)
+	let body = render(target, ctx, [...stack, key], found[0])
 	while (body.length > 0 && isBlank(body[0])) body = body.slice(1)
 	while (body.length > 0 && isBlank(body[body.length - 1])) body = body.slice(0, -1)
 
@@ -128,18 +135,23 @@ function leftover(rest: string): string {
 	if (INCLUDE.test(embed)) {
 		return `\`${embed}\` is not expanded, because an include must stand alone; give it a line of its own with a blank line above and below, or put it in backticks to keep it as text`
 	}
-	return `\`${embed}\` is not an include: write \`![[id]]\` or \`![[id#^name]]\`, with an id of letters, digits, ".", "-", "_" and "/"; or put it in backticks to keep it as text`
+	return `\`${embed}\` is not an include: write \`![[id]]\` or \`![[id#Heading]]\`, with an id of letters, digits, ".", "-", "_" and "/"; or put it in backticks to keep it as text`
 }
 
-function suggest(name: string, known: Iterable<string>): string {
+/** A "did you mean" for the closest known name, or `otherwise` when none is close. */
+function suggest(name: string, known: Iterable<string>, otherwise = '; check the spelling'): string {
 	let best: string | undefined
 	let bestDistance = 3
 	for (const candidate of known) {
 		const d = distance(name, candidate)
 		if (d < bestDistance) [best, bestDistance] = [candidate, d]
 	}
-	return best ? `; did you mean "${best}"?` : '; check the spelling'
+	return best ? `; did you mean "${best}"?` : otherwise
 }
+
+/** Joins items as prose: "a", "a and b", "a, b and c". */
+const list = (items: (string | number)[]): string =>
+	items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`
 
 /** Edit distance between two strings (Levenshtein). */
 function distance(a: string, b: string): number {

@@ -4,7 +4,7 @@ description: Technical Copy Editor persona focused on clarity, precision, brevit
 license: Apache-2.0
 ---
 
-![[core-mandates]]
+![[core-mandates#Core Mandates (Universal Goldfish Context)]]
 
 ---
 

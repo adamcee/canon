@@ -6,7 +6,7 @@
       "path": "agents/design_critic.md",
       "hash": "cee6294735ce2bd4fea19245852b6eb07cbe8ede7e72a4bfc829f586e4a39d0f",
       "sources": [
-        {"id":"agents/design_critic","path":"agents/design_critic.md","hash":"0731ab6299e801d6bf5e787c2643a5ea65db29e253788469a89591f7b24d3fac","lines":[[1,6],[14,63]]},
+        {"id":"agents/design_critic","path":"agents/design_critic.md","hash":"40254418951d721ed14312e7a540544e36609a6818c10619f845bb9961f5824a","lines":[[1,6],[14,63]]},
         {"id":"core-mandates","path":"shared/core-mandates.md","hash":"e6dab88d3b95782c06003163713302278a9aea1f5c4333414e7c2c6dc21ef81f","lines":[[7,13]]}
       ]
     },
@@ -14,7 +14,7 @@
       "path": "agents/structural.md",
       "hash": "f0d4fe6faee4e388366b7d653fe353a9b09f45ca1bf5dae29280e351cda7da87",
       "sources": [
-        {"id":"agents/structural","path":"agents/structural.md","hash":"4bc0ef1262516b70b092b313450f722009327c9665048f38eb7942da24bfb650","lines":[[1,6],[14,65]]},
+        {"id":"agents/structural","path":"agents/structural.md","hash":"2c298c683502c03116002a1ce2e645c488d41212d34f61da7ae4c23d29d9685f","lines":[[1,6],[14,65]]},
         {"id":"core-mandates","path":"shared/core-mandates.md","hash":"e6dab88d3b95782c06003163713302278a9aea1f5c4333414e7c2c6dc21ef81f","lines":[[7,13]]}
       ]
     },
@@ -22,7 +22,7 @@
       "path": "agents/style.md",
       "hash": "9330780622baaef8dc683ea78efb3ff8e4583e3dde7ab6092b84df50e8c9ea58",
       "sources": [
-        {"id":"agents/style","path":"agents/style.md","hash":"3495d6395fd2d33c916b176447bb8509a804a207fdbd21b9ccb3a8ecc438d04a","lines":[[1,6],[14,67]]},
+        {"id":"agents/style","path":"agents/style.md","hash":"6d1eeb376db4efd0806dffc676f59e45c8d82309bb2a902ce4ad74f4d70b5936","lines":[[1,6],[14,67]]},
         {"id":"core-mandates","path":"shared/core-mandates.md","hash":"e6dab88d3b95782c06003163713302278a9aea1f5c4333414e7c2c6dc21ef81f","lines":[[7,13]]}
       ]
     }
