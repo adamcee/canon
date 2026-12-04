@@ -90,7 +90,7 @@ function include(source: Source, at: number, text: string, ctx: Context, stack: 
 }
 
 /**
- * Reports every `canon-include` left outside code in a rendered file: its header lines, then its body lines.
+ * Reports every `canon-includ` left outside code in a rendered file: its header lines, then its body lines.
  * It runs on the text a target gets, so an include that was not expanded never reaches a target unnoticed.
  * The body is parsed on its own, as tools that read the target set the header aside first.
  */
@@ -108,7 +108,8 @@ export function reportLeftovers(header: Line[], body: Line[], ctx: Context): voi
 	const reported = new Set(ctx.problems.map((p) => `${p.file}:${p.line}`))
 	const check = (line: Line, inCode: (at: number) => boolean, message = leftover) => {
 		const file = ctx.sources.get(line.source)!.path
-		const word = 'canon-include'
+		// `canon-includ` also finds a misspelled `canon-includ:` that no comment check saw, as in a header.
+		const word = 'canon-includ'
 		for (let at = line.text.indexOf(word); at !== -1; at = line.text.indexOf(word, at + 1)) {
 			if (inCode(at) || reported.has(`${file}:${line.line}`)) continue
 			ctx.problems.push({ file, line: line.line, message: message(line.text, at) })
@@ -128,13 +129,17 @@ export function reportLeftovers(header: Line[], body: Line[], ctx: Context): voi
 	}
 }
 
-/** The message for a `canon-include` at `at` in `text` that is not expanded. */
+/** The message for a `canon-includ` at `at` in `text` that is not expanded. */
 function leftover(text: string, at: number): string {
 	// Quote the comment around it when there is one, or else the rest of the line.
 	const open = text.lastIndexOf('<!--', at)
 	const start = open === -1 || text.slice(open, at).includes('-->') ? at : open
 	const close = text.indexOf('-->', at)
 	const shown = text.slice(start, close === -1 ? undefined : close + 3).trim()
+	// Text after the `-->` keeps the line from being an include. A heading that holds `-->` does the same.
+	if (INCLUDE.test(shown) && text.slice(0, start).trim() === '' && text.slice(close + 3).trim() !== '') {
+		return `\`${shown}\` ends at its first \`-->\`, and text follows it on this line; move that text to a line of its own, or rename the heading if it holds \`-->\``
+	}
 	if (INCLUDE.test(shown)) {
 		return `\`${shown}\` is not expanded, because an include must stand alone; give it a line of its own with a blank line above and below, or put it in backticks to keep it as text`
 	}

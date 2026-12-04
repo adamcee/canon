@@ -60,7 +60,7 @@ const line = fc.oneof(
 )
 const file = fc.array(line, { maxLength: 10 }).map((lines) => lines.join('\n'))
 
-test('after a clean check, no target holds `canon-include` outside code', () => {
+test('after a clean check, no target holds `canon-includ` outside code', () => {
 	fc.assert(
 		fc.property(file, file, file, (entry, a, b) => {
 			const result = tangle(
@@ -75,8 +75,8 @@ test('after a clean check, no target holds `canon-include` outside code', () => 
 			for (const text of result.targets.values()) {
 				// Tools that read a target set its header aside and parse the rest as Markdown.
 				const header = /^---[ \t]*\r?\n(?:.*\r?\n)*?---[ \t]*(?:\r?\n|$)/.exec(text)?.[0] ?? ''
-				expect(header).not.toContain('canon-include')
-				expect(outsideCode(text.slice(header.length))).not.toContain('canon-include')
+				expect(header).not.toContain('canon-includ')
+				expect(outsideCode(text.slice(header.length))).not.toContain('canon-includ')
 			}
 		}),
 		{ numRuns: 500 },

@@ -80,12 +80,14 @@ To include text, write an **include**: an HTML comment that names a file's id af
 | `<!-- canon-include: id -->` | The body of the file with that id |
 | `<!-- canon-include: id#Heading -->` | The section under that heading in that file |
 
-- **Put each include on its own line,** with a blank line above and below. Any other `canon-include`
-  outside code fails the check: an include inside a sentence, a heading, a table or an HTML block, or one
-  that runs over several lines. To keep `canon-include` as text in the body, put it in backticks. A header
-  cannot hold `canon-include` at all.
-- **A comment that starts with a word close to `canon-include:`,** such as `canon-includ:` or
-  `canon-import:`, fails the check. Other comments are left alone.
+- **An include is a comment on a line of its own, and Markdown must see it as its own block.** Inside
+  HTML such as `<details>`, put a blank line above and below it. Any other `canon-include` outside code
+  fails the check: an include inside a sentence, a heading, a table or an HTML block, or one that runs
+  over several lines. To keep `canon-include` as text in the body, put it in backticks. A header cannot
+  hold `canon-include` at all.
+- **An HTML comment whose first word starts with `canon-` belongs to canon.** One that starts with a word
+  close to `canon-include:`, such as `canon-includ:` or `canon-import:`, fails the check. Other comments
+  are left alone.
 - **A file's id** is the `canon-id:` key in its header. A file with no `canon-id:` key uses its path, minus
   `.md`. An include by id still works after you move the file.
 - **Includes can nest.** An indented include indents the text it brings in, such as an include inside a

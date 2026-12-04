@@ -41,9 +41,9 @@ const ID = /^[\w./-]+$/
  * An include: `<!-- canon-include: id -->`, or `<!-- canon-include: id#Heading -->` with a heading
  * that holds no `-->`. No Markdown formatter changes an HTML comment on a line of its own.
  */
-export const INCLUDE = /^<!--[ \t]+canon-include:[ \t]+([\w./-]+)(?:#((?:(?!-->).)+?))?[ \t]+-->$/
-/** The first word of an HTML comment, up to and including a `:`. */
-const FIRST_WORD = /^<!--\s*([^\s:]*:?)/
+export const INCLUDE = /^<!--[ \t]*canon-include:[ \t]*([\w./-]+)(?:#((?:(?!-->).)+?))?[ \t]*-->$/
+/** Each `<!--` and the first word after it, up to and including a `:`. */
+const COMMENT_WORD = /<!--\s*([^\s:]*:?)/g
 
 /** Splits text into lines and keeps each line's ending, so joining them gives the text back. */
 export const splitLines = (text: string): string[] => (text === '' ? [] : text.split(/(?<=\n)/))
@@ -131,15 +131,32 @@ function readBody(source: Source, problems: Problem[]): void {
 					includes.set(at, { id: include[1], heading: include[2] })
 				}
 			}
-			const word = FIRST_WORD.exec(node.value)?.[1]
+			// An HTML block runs on to a blank line, and a comment left open runs on to the next `-->`,
+			// so either can swallow an include below its first line.
+			const first = source.header.length + at + 1
+			for (let i = at + 1; i < Math.min(end.line, lines.length); i++) {
+				if (!INCLUDE.test(lines[i].trim())) continue
+				problem(
+					i,
+					node.value.startsWith('<!--')
+						? `the comment opened on line ${first} is not closed before this include; close it with \`-->\``
+						: `this include is inside the HTML block that starts on line ${first}; put a blank line above and below it`,
+				)
+			}
 			// A misspelled include is still a valid comment, so it would be dropped with no message.
 			// A first word that starts with `canon-` is meant for canon too, as in `canon-import:`.
-			if (
-				word &&
-				word !== 'canon-include:' &&
-				(closest(word, ['canon-include:']) || /^canon[-_:]/i.test(word))
-			) {
-				problem(at, `this comment starts with \`${word}\`; did you mean \`canon-include:\`?`)
+			// An HTML block can hold several comments, so each one is checked.
+			for (const match of node.value.matchAll(COMMENT_WORD)) {
+				const word = match[1]
+				if (
+					word &&
+					word !== 'canon-include:' &&
+					(closest(word, ['canon-include:']) || /^canon[-_:]/i.test(word))
+				) {
+					// The word can sit on a later line than the node starts on.
+					const line = at + node.value.slice(0, match.index + match[0].length).split('\n').length - 1
+					problem(line, `this comment starts with \`${word}\`; did you mean \`canon-include:\`?`)
+				}
 			}
 		}
 		if ('children' in node) {

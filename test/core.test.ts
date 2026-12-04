@@ -65,6 +65,18 @@ test('an include needs only a line of its own, and can follow a list marker', ()
 	expect(result.targets.get('src/entry.md')).toBe('Intro.\nA.\nA.\n- ## Tone\n  Be plain.\n')
 })
 
+test('the spaces inside an include are optional, and tabs work too', () => {
+	const result = build({
+		'src/entry.md':
+			'<!--canon-include:src/a-->\n\n<!--\tcanon-include:\tsrc/b#Tone\t-->\n\n<!--canon-include:src/a--->\n',
+		'src/a.md': 'A.\n',
+		'src/a-.md': 'A dash.\n',
+		'src/b.md': '## Tone\n',
+	})
+	expect(result.problems).toEqual([])
+	expect(result.targets.get('src/entry.md')).toBe('A.\n\n## Tone\n\nA dash.\n')
+})
+
 test('mistakes are reported with the file, the line and a fix', () => {
 	expect(
 		messages({
@@ -231,15 +243,29 @@ describe('every `canon-include` outside code that is not expanded fails the chec
 		'is not expanded, because an include must stand alone; give it a line of its own with a blank line above and below, or put it in backticks to keep it as text'
 	const unreadable =
 		'is not an include: write `<!-- canon-include: id -->` or `<!-- canon-include: id#Heading -->`, with an id of letters, digits, ".", "-", "_" and "/"; or put it in backticks to keep it as text'
+	const after =
+		'ends at its first `-->`, and text follows it on this line; move that text to a line of its own, or rename the heading if it holds `-->`'
+	const inBlock = (line: number) =>
+		`this include is inside the HTML block that starts on line ${line}; put a blank line above and below it`
 	const include = '<!-- canon-include: src/a -->'
 	test.each([
 		['an include inside a sentence', `See ${include} here.\n`, [`1: \`${include}\` ${alone}`]],
 		['an include in a heading', `# ${include}\n`, [`1: \`${include}\` ${alone}`]],
 		['an include in a table cell', `| x |\n|---|\n| ${include} |\n`, [`3: \`${include}\` ${alone}`]],
-		['an include in an HTML block', `<div>\n${include}\n</div>\n`, [`2: \`${include}\` ${alone}`]],
+		['an include in an HTML block', `<div>\n${include}\n</div>\n`, [`2: ${inBlock(1)}`]],
+		[
+			'an include under a details line',
+			`Text.\n\n<details>\n<summary>More</summary>\n${include}\n\n</details>\n`,
+			[`5: ${inBlock(3)}`],
+		],
 		[
 			'an include in the header',
 			`---\nnote: "${include}"\n---\nText.\n`,
+			['2: a header cannot hold `canon-include`; remove it'],
+		],
+		[
+			'a misspelled include in the header',
+			'---\nnote: "<!-- canon-includ: src/a -->"\n---\nText.\n',
 			['2: a header cannot hold `canon-include`; remove it'],
 		],
 		[
@@ -250,18 +276,28 @@ describe('every `canon-include` outside code that is not expanded fails the chec
 		[
 			'two section includes on one line',
 			'<!-- canon-include: src/a#A --> <!-- canon-include: src/a#B -->\n',
-			[`1: \`<!-- canon-include: src/a#A -->\` ${alone}`, `1: \`<!-- canon-include: src/a#B -->\` ${alone}`],
+			[`1: \`<!-- canon-include: src/a#A -->\` ${after}`, `1: \`<!-- canon-include: src/a#B -->\` ${alone}`],
 		],
-		['text after an include', `${include} and more\n`, [`1: \`${include}\` ${alone}`]],
+		['text after an include', `${include} and more\n`, [`1: \`${include}\` ${after}`]],
+		[
+			'a heading that holds `-->`',
+			'<!-- canon-include: src/a#Tone -- with --> arrow -->\n',
+			[`1: \`<!-- canon-include: src/a#Tone -- with -->\` ${after}`],
+		],
+		[
+			'an include under a comment left open',
+			`<!-- note to self\n\n${include}\n`,
+			['3: the comment opened on line 1 is not closed before this include; close it with `-->`'],
+		],
+		[
+			'an include under a comment left open after a header',
+			`---\nname: a\n---\nText.\n\n<!-- note\n${include}\n`,
+			['7: the comment opened on line 6 is not closed before this include; close it with `-->`'],
+		],
 		[
 			'an id with a space',
 			'<!-- canon-include: my file -->\n',
 			[`1: \`<!-- canon-include: my file -->\` ${unreadable}`],
-		],
-		[
-			'an include with no space before `-->`',
-			'<!-- canon-include: src/a-->\n',
-			[`1: \`<!-- canon-include: src/a-->\` ${unreadable}`],
 		],
 		[
 			'an include with no closing `-->`',
@@ -298,15 +334,20 @@ describe('every `canon-include` outside code that is not expanded fails the chec
 
 describe('a comment that starts with a word close to `canon-include:` fails the check', () => {
 	test.each([
-		['canon-includ:', '<!-- canon-includ: src/a -->\n'],
-		['canon_include:', '<!-- canon_include: src/a -->\n'],
-		['canon-import:', '<!-- canon-import: src/a -->\n'],
-		['canon-include', '<!-- canon-include src/a -->\n'],
-		['Canon-Include:', 'See <!-- Canon-Include: src/a --> here.\n'],
-		['canon-includ:', '<!-- canon-includ:\nsrc/a -->\n'],
-	])('`%s`', (word, text) => {
+		['`canon-includ:`', '<!-- canon-includ: src/a -->\n', 1, 'canon-includ:'],
+		['`canon_include:`', '<!-- canon_include: src/a -->\n', 1, 'canon_include:'],
+		['`canon-import:`', '<!-- canon-import: src/a -->\n', 1, 'canon-import:'],
+		['`canon:`', '<!-- canon: src/a -->\n', 1, 'canon:'],
+		['`canon-include` with no colon', '<!-- canon-include src/a -->\n', 1, 'canon-include'],
+		['in a sentence', 'See <!-- Canon-Include: src/a --> here.\n', 1, 'Canon-Include:'],
+		['over two lines', '<!-- canon-includ:\nsrc/a -->\n', 1, 'canon-includ:'],
+		['on the line after `<!--`', 'Text.\n\n<!--\ncanon-includ: src/a\n-->\n', 4, 'canon-includ:'],
+		['in an HTML block', '<div>\n<!-- canon-includ: src/a -->\n</div>\n', 2, 'canon-includ:'],
+		['in a details block', '<details>\n<!-- canon-includ: src/a -->\n', 2, 'canon-includ:'],
+		['after another comment', 'Text.\n\n<!-- TODO --> <!-- canon-includ: src/a -->\n', 3, 'canon-includ:'],
+	])('%s', (_, text, line, word) => {
 		expect(messages({ 'src/entry.md': text, 'src/a.md': 'A.\n' })).toEqual([
-			`src/entry.md:1: this comment starts with \`${word}\`; did you mean \`canon-include:\`?`,
+			`src/entry.md:${line}: this comment starts with \`${word}\`; did you mean \`canon-include:\`?`,
 		])
 	})
 
