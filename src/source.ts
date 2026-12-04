@@ -37,10 +37,13 @@ export interface Source {
 }
 
 const ID = /^[\w./-]+$/
-/** An include: `![[id]]`, or `![[id#Heading]]` with a heading that holds no `]]` but may end in `]`. */
-export const INCLUDE = /^!\[\[([\w./-]+)(?:#((?:(?!\]\]).)+\]?))?\]\]$/
-/** An id that names an image, as in Obsidian's `![[diagram.png]]`. canon does not embed images. */
-export const IMAGE = /\.(?:png|jpe?g|gif|bmp|svg|webp|avif)$/i
+/**
+ * An include: `<!-- canon-include: id -->`, or `<!-- canon-include: id#Heading -->` with a heading
+ * that holds no `-->`. No Markdown formatter changes an HTML comment on a line of its own.
+ */
+export const INCLUDE = /^<!--[ \t]+canon-include:[ \t]+([\w./-]+)(?:#((?:(?!-->).)+?))?[ \t]+-->$/
+/** The first word of an HTML comment, up to and including a `:`. */
+const FIRST_WORD = /^<!--\s*([^\s:]*:?)/
 
 /** Splits text into lines and keeps each line's ending, so joining them gives the text back. */
 export const splitLines = (text: string): string[] => (text === '' ? [] : text.split(/(?<=\n)/))
@@ -112,27 +115,39 @@ function readBody(source: Source, problems: Problem[]): void {
 	const problem = (bodyLine: number, message: string) =>
 		problems.push({ file: source.path, line: source.header.length + bodyLine + 1, message })
 
-	const visit = (node: Nodes, inQuote: boolean): void => {
+	const visit = (node: Nodes, parent: Nodes | undefined, inQuote: boolean): void => {
 		const { start, end } = node.position!
 		const at = start.line - 1
-		const include =
-			node.type === 'paragraph' && start.line === end.line
-				? INCLUDE.exec(lines[at].slice(start.column - 1).trim())
-				: null
-		// Anything else with `![[` in it is reported once the target is rendered.
-		if (include && !IMAGE.test(include[1])) {
-			if (inQuote) {
-				problem(at, 'an include cannot sit inside a block quote; move it out of the quote')
-			} else {
-				includes.set(at, { id: include[1], heading: include[2] })
+		if (node.type === 'html') {
+			// A comment inside a paragraph, a heading or a table is inline, so it is not on a line of its own.
+			const own = parent?.type === 'root' || parent?.type === 'listItem' || parent?.type === 'blockquote'
+			const include =
+				own && start.line === end.line ? INCLUDE.exec(lines[at].slice(start.column - 1).trim()) : null
+			// Anything else with `canon-include` in it is reported once the target is rendered.
+			if (include) {
+				if (inQuote) {
+					problem(at, 'an include cannot sit inside a block quote; move it out of the quote')
+				} else {
+					includes.set(at, { id: include[1], heading: include[2] })
+				}
+			}
+			const word = FIRST_WORD.exec(node.value)?.[1]
+			// A misspelled include is still a valid comment, so it would be dropped with no message.
+			// A first word that starts with `canon-` is meant for canon too, as in `canon-import:`.
+			if (
+				word &&
+				word !== 'canon-include:' &&
+				(closest(word, ['canon-include:']) || /^canon[-_:]/i.test(word))
+			) {
+				problem(at, `this comment starts with \`${word}\`; did you mean \`canon-include:\`?`)
 			}
 		}
 		if ('children' in node) {
-			for (const child of node.children) visit(child, inQuote || node.type === 'blockquote')
+			for (const child of node.children) visit(child, node, inQuote || node.type === 'blockquote')
 		}
 	}
 	const root = fromMarkdown(body)
-	visit(root, false)
+	visit(root, undefined, false)
 
 	// Only headings at the top level start a section; one inside a list or a quote does not.
 	const headings = root.children.filter((node) => node.type === 'heading')
@@ -153,4 +168,28 @@ function readBody(source: Source, problems: Problem[]): void {
 		})
 		// An empty heading can still end a section, but no include can name it.
 		.filter((section) => section.heading !== '')
+}
+
+/** The known name closest to `name`, when one is only a typo or two away. */
+export function closest(name: string, known: Iterable<string>): string | undefined {
+	let best: string | undefined
+	let bestDistance = 3
+	for (const candidate of known) {
+		const d = distance(name, candidate)
+		if (d < bestDistance) [best, bestDistance] = [candidate, d]
+	}
+	return best
+}
+
+/** Edit distance between two strings (Levenshtein). */
+function distance(a: string, b: string): number {
+	let row = Array.from({ length: b.length + 1 }, (_, j) => j)
+	for (let i = 1; i <= a.length; i++) {
+		const next = [i]
+		for (let j = 1; j <= b.length; j++) {
+			next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+		}
+		row = next
+	}
+	return row[b.length]
 }

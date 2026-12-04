@@ -7,7 +7,8 @@ const messages = (files: Record<string, string>) =>
 	build(files).problems.map((p) => `${p.file}:${p.line}: ${p.message}`)
 
 test('a file with no include comes out byte for byte the same', () => {
-	const text = '---\nname: a\n---\n# Title\r\n\n```\n![[not-an-include]]\n```\n\nText with `![[code]]`.'
+	const text =
+		'---\nname: a\n---\n# Title\r\n\n```\n<!-- canon-include: not-an-include -->\n```\n\nText with `<!-- canon-include: code -->`.'
 	const result = build({ 'src/entry.md': text })
 	expect(result.problems).toEqual([])
 	expect(result.targets.get('src/entry.md')).toBe(text)
@@ -15,7 +16,7 @@ test('a file with no include comes out byte for byte the same', () => {
 
 test('an include is replaced by the file it names, and the lock says which lines came from where', () => {
 	const result = build({
-		'src/entry.md': '---\nname: a\n---\n\n![[rules]]\n\n# Role\n',
+		'src/entry.md': '---\nname: a\n---\n\n<!-- canon-include: rules -->\n\n# Role\n',
 		'src/shared.md': '---\ncanon-id: rules\n---\n\n# Rules\n\nBe kind.\n\n',
 	})
 	expect(result.problems).toEqual([])
@@ -33,7 +34,7 @@ test('an include is replaced by the file it names, and the lock says which lines
 	expect(lockText(result.lock)).toBe(
 		lockText(
 			build({
-				'src/entry.md': '---\nname: a\n---\n\n![[rules]]\n\n# Role\n',
+				'src/entry.md': '---\nname: a\n---\n\n<!-- canon-include: rules -->\n\n# Role\n',
 				'src/shared.md': '---\ncanon-id: rules\n---\n\n# Rules\n\nBe kind.\n\n',
 			}).lock,
 		),
@@ -42,8 +43,8 @@ test('an include is replaced by the file it names, and the lock says which lines
 
 test('includes nest and follow the indentation of the include', () => {
 	const result = build({
-		'src/entry.md': '- Step one\n\n  ![[outer]]\n',
-		'src/outer.md': '---\ncanon-id: outer\n---\nOuter text.\n\n![[inner#Tone]]\n',
+		'src/entry.md': '- Step one\n\n  <!-- canon-include: outer -->\n',
+		'src/outer.md': '---\ncanon-id: outer\n---\nOuter text.\n\n<!-- canon-include: inner#Tone -->\n',
 		'src/inner.md':
 			'---\ncanon-id: inner\n---\nNot included.\n\n## Tone\n\n- Be brief.\n- Be plain.\n\n## Not included\n',
 	})
@@ -53,13 +54,25 @@ test('includes nest and follow the indentation of the include', () => {
 	)
 })
 
+test('an include needs only a line of its own, and can follow a list marker', () => {
+	const result = build({
+		'src/entry.md':
+			'Intro.\n<!-- canon-include: src/a -->\n<!-- canon-include: src/a -->\n- <!-- canon-include: src/b#Tone -->\n',
+		'src/a.md': 'A.\n',
+		'src/b.md': '## Tone\nBe plain.\n',
+	})
+	expect(result.problems).toEqual([])
+	expect(result.targets.get('src/entry.md')).toBe('Intro.\nA.\nA.\n- ## Tone\n  Be plain.\n')
+})
+
 test('mistakes are reported with the file, the line and a fix', () => {
 	expect(
 		messages({
-			'src/entry.md': '---\nname: a\n---\n![[rulez]]\n\n![[src/loop#Loop]]\n',
+			'src/entry.md':
+				'---\nname: a\n---\n<!-- canon-include: rulez -->\n\n<!-- canon-include: src/loop#Loop -->\n',
 			'src/rules.md': '---\ncanon-id: rules\n---\nText.\n',
 			'src/copy.md': '---\ncanon-id: rules\n---\nText.\n',
-			'src/loop.md': '# Loop\n\n![[src/loop#Loop]]\n',
+			'src/loop.md': '# Loop\n\n<!-- canon-include: src/loop#Loop -->\n',
 		}),
 	).toEqual([
 		'src/entry.md:4: no file has the id "rulez"; did you mean "rules"?',
@@ -81,7 +94,7 @@ describe('an include can name a section by its heading', () => {
 		'',
 		'### Examples',
 		'',
-		'![[examples]]',
+		'<!-- canon-include: examples -->',
 		'',
 		'## Length',
 		'',
@@ -91,7 +104,7 @@ describe('an include can name a section by its heading', () => {
 
 	test('the section runs from its heading to the next heading of the same level, subsections included', () => {
 		const result = build({
-			'src/entry.md': 'Intro.\n\n![[rules#Tone]]\n\nEnd.\n',
+			'src/entry.md': 'Intro.\n\n<!-- canon-include: rules#Tone -->\n\nEnd.\n',
 			'src/rules.md': rules,
 			'src/examples.md': '---\ncanon-id: examples\n---\nSay "use", not "utilize".\n',
 		})
@@ -150,7 +163,10 @@ describe('an include can name a section by its heading', () => {
 			'Tone and\nlength\n---\n\nBe plain.\n',
 		],
 	])('%s', (_, text, heading, expected) => {
-		const result = build({ 'src/entry.md': `![[src/rules#${heading}]]\n`, 'src/rules.md': text })
+		const result = build({
+			'src/entry.md': `<!-- canon-include: src/rules#${heading} -->\n`,
+			'src/rules.md': text,
+		})
 		expect(result.problems).toEqual([])
 		expect(result.targets.get('src/entry.md')).toBe(expected)
 	})
@@ -159,7 +175,7 @@ describe('an include can name a section by its heading', () => {
 		expect(
 			messages({
 				'src/entry.md':
-					'![[rules#Tones]]\n\n![[rules#Style]]\n\n![[src/plain#Tone]]\n\n![[src/quoted#Quoted]]\n\n![[src/setext#Tone]]\n\n![[rules#Length|length]]\n\n![[rules#Nope|alias]]\n\n![[src/pipe#A | C]]\n\n![[rules#^tone]]\n',
+					'<!-- canon-include: rules#Tones -->\n\n<!-- canon-include: rules#Style -->\n\n<!-- canon-include: src/plain#Tone -->\n\n<!-- canon-include: src/quoted#Quoted -->\n\n<!-- canon-include: src/setext#Tone -->\n\n<!-- canon-include: src/pipe#A | C -->\n\n<!-- canon-include: rules#^tone -->\n',
 				'src/rules.md': '---\ncanon-id: rules\n---\n# Rules\n\n## Tone\n\n> ## Quoted\n\n## Length\n',
 				'src/plain.md': 'Text.\n',
 				'src/quoted.md': '> ## Quoted\n\n- ## Listed\n',
@@ -167,10 +183,8 @@ describe('an include can name a section by its heading', () => {
 				'src/pipe.md': '## A | B\n',
 			}),
 		).toEqual([
-			'src/entry.md:11: `![[rules#Length|length]]` holds an alias after `|`, which canon does not support; write `![[rules#Length]]`',
-			'src/entry.md:13: "rules" has no heading "Nope|alias"; its headings are "Rules", "Tone" and "Length"',
-			'src/entry.md:15: "src/pipe" has no heading "A | C"; did you mean "A | B"? Its headings are "A | B"',
-			'src/entry.md:17: "rules" has no heading "^tone"; did you mean "Tone"? Its headings are "Rules", "Tone" and "Length"',
+			'src/entry.md:11: "src/pipe" has no heading "A | C"; did you mean "A | B"? Its headings are "A | B"',
+			'src/entry.md:13: "rules" has no heading "^tone"; did you mean "Tone"? Its headings are "Rules", "Tone" and "Length"',
 			'src/entry.md:1: "rules" has no heading "Tones"; did you mean "Tone"? Its headings are "Rules", "Tone" and "Length"',
 			'src/entry.md:3: "rules" has no heading "Style"; its headings are "Rules", "Tone" and "Length"',
 			'src/entry.md:5: "src/plain" has no heading "Tone"; it has no top-level headings, so include the whole file',
@@ -182,7 +196,7 @@ describe('an include can name a section by its heading', () => {
 	test('an include that names a heading used twice in a file fails the check', () => {
 		expect(
 			messages({
-				'src/entry.md': '![[rules#Tone]]\n',
+				'src/entry.md': '<!-- canon-include: rules#Tone -->\n',
 				'src/rules.md': '---\ncanon-id: rules\n---\n## Tone\n\nBe plain.\n\n## Tone\n\nBe kind.\n',
 			}),
 		).toEqual(['src/entry.md:1: "rules" has the heading "Tone" more than once, on lines 4 and 8; rename one'])
@@ -191,13 +205,13 @@ describe('an include can name a section by its heading', () => {
 
 test('status tells current, stale, edited and missing apart', () => {
 	const before = build({
-		'src/entry.md': '![[src/rules]]\n',
+		'src/entry.md': '<!-- canon-include: src/rules -->\n',
 		'src/entry2.md': 'Two.\n',
 		'src/entry3.md': 'Three.\n',
 		'src/rules.md': 'Old.\n',
 	})
 	const after = build({
-		'src/entry.md': '![[src/rules]]\n',
+		'src/entry.md': '<!-- canon-include: src/rules -->\n',
 		'src/entry2.md': 'Two.\n',
 		'src/entry3.md': 'Three.\n',
 		'src/entry4.md': 'Four.\n',
@@ -212,68 +226,56 @@ test('status tells current, stale, edited and missing apart', () => {
 	})
 })
 
-describe('every `![[` outside code that is not expanded fails the check', () => {
+describe('every `canon-include` outside code that is not expanded fails the check', () => {
 	const alone =
 		'is not expanded, because an include must stand alone; give it a line of its own with a blank line above and below, or put it in backticks to keep it as text'
 	const unreadable =
-		'is not an include: write `![[id]]` or `![[id#Heading]]`, with an id of letters, digits, ".", "-", "_" and "/"; or put it in backticks to keep it as text'
+		'is not an include: write `<!-- canon-include: id -->` or `<!-- canon-include: id#Heading -->`, with an id of letters, digits, ".", "-", "_" and "/"; or put it in backticks to keep it as text'
+	const include = '<!-- canon-include: src/a -->'
 	test.each([
-		[
-			'two includes on adjacent lines',
-			'![[src/a]]\n![[src/a]]\n',
-			[`1: \`![[src/a]]\` ${alone}`, `2: \`![[src/a]]\` ${alone}`],
-		],
-		['an include on the line under a text line', 'Text.\n![[src/a]]\n', [`2: \`![[src/a]]\` ${alone}`]],
-		['an include inside a sentence', 'See ![[src/a]] here.\n', [`1: \`![[src/a]]\` ${alone}`]],
-		['an include in a heading', '# ![[src/a]]\n', [`1: \`![[src/a]]\` ${alone}`]],
-		['an include in a table cell', '| x |\n|---|\n| ![[src/a]] |\n', [`3: \`![[src/a]]\` ${alone}`]],
-		['an include in an HTML block', '<div>\n![[src/a]]\n</div>\n', [`2: \`![[src/a]]\` ${alone}`]],
+		['an include inside a sentence', `See ${include} here.\n`, [`1: \`${include}\` ${alone}`]],
+		['an include in a heading', `# ${include}\n`, [`1: \`${include}\` ${alone}`]],
+		['an include in a table cell', `| x |\n|---|\n| ${include} |\n`, [`3: \`${include}\` ${alone}`]],
+		['an include in an HTML block', `<div>\n${include}\n</div>\n`, [`2: \`${include}\` ${alone}`]],
 		[
 			'an include in the header',
-			'---\nnote: "![[src/a]]"\n---\nText.\n',
-			['2: a header cannot hold `![[`; remove it'],
+			`---\nnote: "${include}"\n---\nText.\n`,
+			['2: a header cannot hold `canon-include`; remove it'],
 		],
 		[
 			'an include after a header that holds a code fence',
-			'---\nnote: |\n  ```\n---\nSee ![[src/a]].\n',
-			[`5: \`![[src/a]]\` ${alone}`],
+			`---\nnote: |\n  \`\`\`\n---\nSee ${include}.\n`,
+			[`5: \`${include}\` ${alone}`],
 		],
 		[
 			'two section includes on one line',
-			'![[src/a#A]] and ![[src/a#B]]\n',
-			[`1: \`![[src/a#A]]\` ${alone}`, `1: \`![[src/a#B]]\` ${alone}`],
+			'<!-- canon-include: src/a#A --> <!-- canon-include: src/a#B -->\n',
+			[`1: \`<!-- canon-include: src/a#A -->\` ${alone}`, `1: \`<!-- canon-include: src/a#B -->\` ${alone}`],
+		],
+		['text after an include', `${include} and more\n`, [`1: \`${include}\` ${alone}`]],
+		[
+			'an id with a space',
+			'<!-- canon-include: my file -->\n',
+			[`1: \`<!-- canon-include: my file -->\` ${unreadable}`],
 		],
 		[
-			'a section include ending in `]` inside a sentence',
-			'Text ![[src/a#Options [deprecated]]] here.\n',
-			[`1: \`![[src/a#Options [deprecated]]]\` ${alone}`],
-		],
-		['an id with a space', '![[my file]]\n', [`1: \`![[my file]]\` ${unreadable}`]],
-		['an include with no closing brackets', '![[src/a\n', [`1: \`![[src/a\` ${unreadable}`]],
-		[
-			'an image embed on its own line',
-			'![[diagram.png]]\n',
-			[
-				'1: `![[diagram.png]]` is an image embed, which canon does not support yet; use a Markdown image, such as `![text](diagram.png)`',
-			],
+			'an include with no space before `-->`',
+			'<!-- canon-include: src/a-->\n',
+			[`1: \`<!-- canon-include: src/a-->\` ${unreadable}`],
 		],
 		[
-			'an image embed with a size',
-			'![[diagram.png|300]]\n',
-			[
-				'1: `![[diagram.png|300]]` is an image embed, which canon does not support yet; use a Markdown image, such as `![text](diagram.png)`',
-			],
+			'an include with no closing `-->`',
+			'<!-- canon-include: src/a\n',
+			[`1: \`<!-- canon-include: src/a\` ${unreadable}`],
 		],
 		[
-			'an image embed in a sentence',
-			'See ![[diagram.png]].\n',
-			[
-				'1: `![[diagram.png]]` is an image embed, which canon does not support yet; use a Markdown image, such as `![text](diagram.png)`',
-			],
+			'an include over several lines',
+			'<!--\ncanon-include: src/a\n-->\n',
+			[`2: \`canon-include: src/a\` ${unreadable}`],
 		],
 		[
 			'an include in a block quote, reported once',
-			'> ![[src/a]]\n',
+			`> ${include}\n`,
 			['1: an include cannot sit inside a block quote; move it out of the quote'],
 		],
 	])('%s', (_, text, expected) => {
@@ -282,22 +284,53 @@ describe('every `![[` outside code that is not expanded fails the check', () => 
 		)
 	})
 
-	test('a `![[` in code is left as it is', () => {
-		const text = 'Text with `![[src/a]]`.\n\n```\n![[src/a]]\n```\n\n    ![[src/a]]\n'
+	test('a `canon-include` in code is left as it is', () => {
+		const text = `Text with \`${include}\`.\n\n\`\`\`\n${include}\n\`\`\`\n\n    ${include}\n`
 		expect(messages({ 'src/entry.md': text, 'src/a.md': 'A.\n' })).toEqual([])
 	})
 
 	test('a mistake in a file that no target uses is still reported', () => {
 		expect(
-			messages({ 'src/entry.md': 'Text.\n', 'src/notes.md': 'See ![[src/a]].\n', 'src/a.md': 'A.\n' }),
-		).toEqual([`src/notes.md:1: \`![[src/a]]\` ${alone}`])
+			messages({ 'src/entry.md': 'Text.\n', 'src/notes.md': `See ${include}.\n`, 'src/a.md': 'A.\n' }),
+		).toEqual([`src/notes.md:1: \`${include}\` ${alone}`])
 	})
+})
+
+describe('a comment that starts with a word close to `canon-include:` fails the check', () => {
+	test.each([
+		['canon-includ:', '<!-- canon-includ: src/a -->\n'],
+		['canon_include:', '<!-- canon_include: src/a -->\n'],
+		['canon-import:', '<!-- canon-import: src/a -->\n'],
+		['canon-include', '<!-- canon-include src/a -->\n'],
+		['Canon-Include:', 'See <!-- Canon-Include: src/a --> here.\n'],
+		['canon-includ:', '<!-- canon-includ:\nsrc/a -->\n'],
+	])('`%s`', (word, text) => {
+		expect(messages({ 'src/entry.md': text, 'src/a.md': 'A.\n' })).toEqual([
+			`src/entry.md:1: this comment starts with \`${word}\`; did you mean \`canon-include:\`?`,
+		])
+	})
+
+	test('other comments are left alone', () => {
+		const text =
+			'<!-- TODO -->\n\n<!-- can we drop this? -->\n\n<!-- cannot: yet -->\n\nText <!-- note --> here.\n'
+		const result = build({ 'src/entry.md': text })
+		expect(result.problems).toEqual([])
+		expect(result.targets.get('src/entry.md')).toBe(text)
+	})
+})
+
+test('`![[...]]` means nothing to canon and reaches the target as it is', () => {
+	const text =
+		'![[src/a]]\n\nSee ![[src/a#Tone]] here.\n\n![[diagram.png]]\n\n![[diagram.png|300]]\n\n![[nowhere]]\n'
+	const result = build({ 'src/entry.md': text, 'src/a.md': '## Tone\n' })
+	expect(result.problems).toEqual([])
+	expect(result.targets.get('src/entry.md')).toBe(text)
 })
 
 test('a header with invalid YAML fails the check in that file', () => {
 	expect(
 		messages({
-			'src/entry.md': '![[src/rules]]\n',
+			'src/entry.md': '<!-- canon-include: src/rules -->\n',
 			'src/rules.md': '---\nname: a: b\n---\nText.\n',
 		}),
 	).toEqual([
@@ -308,7 +341,7 @@ test('a header with invalid YAML fails the check in that file', () => {
 describe('canon reads only header keys that start with `canon-`', () => {
 	test('`canon-id` names the file, and the whole header reaches the target', () => {
 		const result = build({
-			'src/entry.md': '---\ncanon-id: entry\nid: 42\nname: a\n---\n\n![[rules]]\n',
+			'src/entry.md': '---\ncanon-id: entry\nid: 42\nname: a\n---\n\n<!-- canon-include: rules -->\n',
 			'src/rules.md': '---\ncanon-id: rules\n---\nBe kind.\n',
 		})
 		expect(result.problems).toEqual([])
@@ -319,7 +352,10 @@ describe('canon reads only header keys that start with `canon-`', () => {
 
 	test('a plain `id:` key is not read, and the file keeps its path as its id', () => {
 		expect(
-			messages({ 'src/entry.md': '![[rules]]\n', 'src/rules.md': '---\nid: rules\n---\nBe kind.\n' }),
+			messages({
+				'src/entry.md': '<!-- canon-include: rules -->\n',
+				'src/rules.md': '---\nid: rules\n---\nBe kind.\n',
+			}),
 		).toEqual(['src/entry.md:1: no file has the id "rules"; check the spelling'])
 	})
 

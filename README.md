@@ -15,7 +15,7 @@ You write **source** files. A source can include all of another file, or one sec
 name: reviewer
 ---
 
-![[ground-rules]]
+<!-- canon-include: ground-rules -->
 
 # Role
 
@@ -73,29 +73,31 @@ to UTF-8.
 
 ## Includes
 
-To include text, write an **include**: a file's id between `![[` and `]]`.
+To include text, write an **include**: an HTML comment that names a file's id after `canon-include:`.
 
 | You write | The target gets |
 |---|---|
-| `![[id]]` | The body of the file with that id |
-| `![[id#Heading]]` | The section under that heading in that file |
+| `<!-- canon-include: id -->` | The body of the file with that id |
+| `<!-- canon-include: id#Heading -->` | The section under that heading in that file |
 
-- **Put each include on its own line,** with a blank line above and below. Any other `![[` outside code
-  fails the check: an include inside a sentence, a heading, a table or an HTML block, or a misspelled one.
-  To keep `![[` as text in the body, put it in backticks. A header cannot hold `![[` at all.
+- **Put each include on its own line,** with a blank line above and below. Any other `canon-include`
+  outside code fails the check: an include inside a sentence, a heading, a table or an HTML block, or one
+  that runs over several lines. To keep `canon-include` as text in the body, put it in backticks. A header
+  cannot hold `canon-include` at all.
+- **A comment that starts with a word close to `canon-include:`,** such as `canon-includ:` or
+  `canon-import:`, fails the check. Other comments are left alone.
 - **A file's id** is the `canon-id:` key in its header. A file with no `canon-id:` key uses its path, minus
   `.md`. An include by id still works after you move the file.
 - **Includes can nest.** An indented include indents the text it brings in, such as an include inside a
   list item.
-- **Includes use Obsidian's embed syntax.** Obsidian shows the included text when it previews a source.
-  Image embeds such as `![[diagram.png]]` are not supported yet
-  ([#7](https://github.com/adamcee/canon/issues/7)); use a Markdown image, `![text](diagram.png)`.
+- **An include is an HTML comment** so that Markdown formatters leave it alone. A page that renders the
+  source shows nothing in its place.
 
 ### Sections
 
 A section is a heading and every line under it, up to the next heading of the same or a higher level, or
-the end of the file. Its subsections come with it. In this file, `![[style#Tone]]` brings in the `## Tone`
-heading, its text and the `### Examples` subsection, and stops before `## Length`:
+the end of the file. Its subsections come with it. In this file, `<!-- canon-include: style#Tone -->`
+brings in the `## Tone` heading, its text and the `### Examples` subsection, and stops before `## Length`:
 
 ```markdown
 ---
@@ -117,8 +119,7 @@ Be brief.
 ```
 
 - **Write the heading text exactly as it is in the file,** markup included: ``## The `check` command`` is
-  named ``![[id#The `check` command]]``. A heading may end in `]`, as in `## Options [deprecated]`, but one
-  that holds `]]` cannot be named.
+  named ``<!-- canon-include: id#The `check` command -->``. A heading that holds `-->` cannot be named.
 - **Both heading forms work:** `#` headings, and a line of text underlined with `===` or `---`. When the
   underlined text runs over two lines, name it with the lines joined by a space.
 - **Only top-level headings count.** A heading inside a list item or a block quote neither starts nor ends
@@ -128,8 +129,6 @@ Be brief.
   include that names them fails the check; rename one.
 - **Renaming a heading breaks the includes that name it.** The check reports each one, with the headings
   that file does have.
-
-Obsidian's display names are not supported: `![[id#Heading|text]]` fails the check.
 
 ## Headers
 

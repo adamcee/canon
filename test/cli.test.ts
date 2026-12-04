@@ -8,7 +8,7 @@ const config = 'canon: 1\nsources: [agents, shared]\ntargets: ["agents/*.md"]\no
 test('tangle writes the targets, and status then reports each one current', () => {
 	const root = project({
 		'canon.yaml': config,
-		'agents/reviewer.md': '---\nname: reviewer\n---\n\n![[shared/rules]]\n\n# Role\n',
+		'agents/reviewer.md': '---\nname: reviewer\n---\n\n<!-- canon-include: shared/rules -->\n\n# Role\n',
 		'shared/rules.md': 'Be kind.\n',
 	})
 	expect(canon('tangle', root)).toEqual({

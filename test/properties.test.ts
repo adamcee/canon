@@ -24,25 +24,28 @@ function outsideCode(text: string): string {
 // Lines that mix includes, near-includes, headings, code and other blocks, plus any random text.
 const line = fc.oneof(
 	fc.constantFrom(
-		'![[src/a]]',
-		'![[src/b]]',
-		'![[src/a#^n]]',
-		'![[my file]]',
-		'![[src/a#Heading]]',
-		'![[src/b#Heading]]',
+		'<!-- canon-include: src/a -->',
+		'<!-- canon-include: src/b -->',
+		'<!-- canon-include: src/a#^n -->',
+		'<!-- canon-include: my file -->',
+		'<!-- canon-include: src/a#Heading -->',
+		'<!-- canon-include: src/b#Heading -->',
 		'# Heading',
 		'## Heading',
 		'Heading',
 		'-------',
-		'![[diagram.png]]',
-		'See ![[src/b]] here.',
-		'`![[src/a]]` in code',
-		'    ![[src/b]]',
-		'# ![[src/a]]',
-		'- ![[src/b]]',
-		'  ![[src/a]]',
-		'> ![[src/a]]',
-		'| ![[src/a]] |',
+		'![[src/a]]',
+		'See <!-- canon-include: src/b --> here.',
+		'`<!-- canon-include: src/a -->` in code',
+		'    <!-- canon-include: src/b -->',
+		'# <!-- canon-include: src/a -->',
+		'- <!-- canon-include: src/b -->',
+		'  <!-- canon-include: src/a -->',
+		'> <!-- canon-include: src/a -->',
+		'| <!-- canon-include: src/a --> |',
+		'<!-- canon-includ: src/a -->',
+		'<!--',
+		'-->',
 		'<div>',
 		'</div>',
 		'```',
@@ -57,7 +60,7 @@ const line = fc.oneof(
 )
 const file = fc.array(line, { maxLength: 10 }).map((lines) => lines.join('\n'))
 
-test('after a clean check, no target holds `![[` outside code', () => {
+test('after a clean check, no target holds `canon-include` outside code', () => {
 	fc.assert(
 		fc.property(file, file, file, (entry, a, b) => {
 			const result = tangle(
@@ -72,8 +75,8 @@ test('after a clean check, no target holds `![[` outside code', () => {
 			for (const text of result.targets.values()) {
 				// Tools that read a target set its header aside and parse the rest as Markdown.
 				const header = /^---[ \t]*\r?\n(?:.*\r?\n)*?---[ \t]*(?:\r?\n|$)/.exec(text)?.[0] ?? ''
-				expect(header).not.toContain('![[')
-				expect(outsideCode(text.slice(header.length))).not.toContain('![[')
+				expect(header).not.toContain('canon-include')
+				expect(outsideCode(text.slice(header.length))).not.toContain('canon-include')
 			}
 		}),
 		{ numRuns: 500 },
