@@ -4,7 +4,7 @@ description: Structural Layout Validator and Document Architect persona focused 
 license: Apache-2.0
 ---
 
-![[core-mandates]]
+![[core-mandates#Core Mandates (Universal Goldfish Context)]]
 
 ---
 

@@ -40,38 +40,170 @@ test('an include is replaced by the file it names, and the lock says which lines
 	)
 })
 
-test('includes nest, follow the indentation of the include, and can name one block', () => {
+test('includes nest and follow the indentation of the include', () => {
 	const result = build({
 		'src/entry.md': '- Step one\n\n  ![[outer]]\n',
-		'src/outer.md': '---\ncanon-id: outer\n---\nOuter text.\n\n![[inner#^tone]]\n',
+		'src/outer.md': '---\ncanon-id: outer\n---\nOuter text.\n\n![[inner#Tone]]\n',
 		'src/inner.md':
-			'---\ncanon-id: inner\n---\nNot included.\n\n- Be brief.\n- Be plain.\n\n^tone\n\nAlso not included.\n',
+			'---\ncanon-id: inner\n---\nNot included.\n\n## Tone\n\n- Be brief.\n- Be plain.\n\n## Not included\n',
 	})
 	expect(result.problems).toEqual([])
 	expect(result.targets.get('src/entry.md')).toBe(
-		'- Step one\n\n  Outer text.\n\n  - Be brief.\n  - Be plain.\n',
+		'- Step one\n\n  Outer text.\n\n  ## Tone\n\n  - Be brief.\n  - Be plain.\n',
 	)
-})
-
-test('anchor lines never reach a target', () => {
-	const result = build({ 'src/entry.md': 'A paragraph.\n^para\n\n| a |\n|---|\n\n^table\n\nEnd.\n' })
-	expect(result.targets.get('src/entry.md')).toBe('A paragraph.\n\n| a |\n|---|\n\nEnd.\n')
 })
 
 test('mistakes are reported with the file, the line and a fix', () => {
 	expect(
 		messages({
-			'src/entry.md': '---\nname: a\n---\n![[rulez]]\n\n![[src/loop]]\n\n![[rules#^nope]]\n',
+			'src/entry.md': '---\nname: a\n---\n![[rulez]]\n\n![[src/loop#Loop]]\n',
 			'src/rules.md': '---\ncanon-id: rules\n---\nText.\n',
 			'src/copy.md': '---\ncanon-id: rules\n---\nText.\n',
-			'src/loop.md': '![[src/loop]]\n',
+			'src/loop.md': '# Loop\n\n![[src/loop#Loop]]\n',
 		}),
 	).toEqual([
 		'src/entry.md:4: no file has the id "rulez"; did you mean "rules"?',
-		'src/entry.md:8: "rules" has no anchor ^nope; check the spelling',
-		'src/loop.md:1: this include makes a cycle: src/loop → src/loop; remove one of these includes',
+		'src/loop.md:3: this include makes a cycle: src/loop#Loop → src/loop#Loop; remove one of these includes',
 		'src/rules.md:1: src/copy.md already has the id "rules"; change one',
 	])
+})
+
+describe('an include can name a section by its heading', () => {
+	const rules = [
+		'---',
+		'canon-id: rules',
+		'---',
+		'# Rules',
+		'',
+		'## Tone',
+		'',
+		'Be plain.',
+		'',
+		'### Examples',
+		'',
+		'![[examples]]',
+		'',
+		'## Length',
+		'',
+		'Be brief.',
+		'',
+	].join('\n')
+
+	test('the section runs from its heading to the next heading of the same level, subsections included', () => {
+		const result = build({
+			'src/entry.md': 'Intro.\n\n![[rules#Tone]]\n\nEnd.\n',
+			'src/rules.md': rules,
+			'src/examples.md': '---\ncanon-id: examples\n---\nSay "use", not "utilize".\n',
+		})
+		expect(result.problems).toEqual([])
+		expect(result.targets.get('src/entry.md')).toBe(
+			'Intro.\n\n## Tone\n\nBe plain.\n\n### Examples\n\nSay "use", not "utilize".\n\nEnd.\n',
+		)
+		expect(result.lock[0].sources.map((s) => [s.id, s.lines])).toEqual([
+			['examples', [[9, 9]]],
+			['rules', [[3, 8]]],
+			[
+				'src/entry',
+				[
+					[1, 2],
+					[10, 11],
+				],
+			],
+		])
+	})
+
+	test.each([
+		[
+			'the last section runs to the end of the file',
+			'# Rules\n\n## Tone\n\nBe plain.\n\n## Length\n\nBe brief.\n\n- Short lines.\n',
+			'Length',
+			'## Length\n\nBe brief.\n\n- Short lines.\n',
+		],
+		[
+			'a section stops at a heading of a higher level',
+			'## Tone\n\nBe plain.\n\n# Other\n\nText.\n',
+			'Tone',
+			'## Tone\n\nBe plain.\n',
+		],
+		[
+			'a setext heading names a section',
+			'Tone\n----\n\nBe plain.\n\nLength\n------\n\nBe brief.\n',
+			'Tone',
+			'Tone\n----\n\nBe plain.\n',
+		],
+		[
+			'a heading is matched as written',
+			'## The `check` command\n\nIt writes nothing.\n',
+			'The `check` command',
+			'## The `check` command\n\nIt writes nothing.\n',
+		],
+		[
+			'a heading that ends in `]` can be named',
+			'## Options [deprecated]\n\nOld.\n\n## Next\n',
+			'Options [deprecated]',
+			'## Options [deprecated]\n\nOld.\n',
+		],
+		[
+			'a setext heading over two lines is named with its lines joined by a space',
+			'Tone and\nlength\n---\n\nBe plain.\n',
+			'Tone and length',
+			'Tone and\nlength\n---\n\nBe plain.\n',
+		],
+	])('%s', (_, text, heading, expected) => {
+		const result = build({ 'src/entry.md': `![[src/rules#${heading}]]\n`, 'src/rules.md': text })
+		expect(result.problems).toEqual([])
+		expect(result.targets.get('src/entry.md')).toBe(expected)
+	})
+
+	test('an include that names no heading fails the check and says which headings there are', () => {
+		expect(
+			messages({
+				'src/entry.md':
+					'![[rules#Tones]]\n\n![[rules#Style]]\n\n![[src/plain#Tone]]\n\n![[src/quoted#Quoted]]\n\n![[src/setext#Tone]]\n\n![[rules#Length|length]]\n\n![[rules#Nope|alias]]\n\n![[src/pipe#A | C]]\n',
+				'src/rules.md': '---\ncanon-id: rules\n---\n# Rules\n\n## Tone\n\n> ## Quoted\n\n## Length\n',
+				'src/plain.md': 'Text.\n',
+				'src/quoted.md': '> ## Quoted\n\n- ## Listed\n',
+				'src/setext.md': 'Tone and\nlength\n---\n',
+				'src/pipe.md': '## A | B\n',
+			}),
+		).toEqual([
+			'src/entry.md:11: `![[rules#Length|length]]` holds an alias after `|`, which canon does not support; write `![[rules#Length]]`',
+			'src/entry.md:13: "rules" has no heading "Nope|alias"; its headings are "Rules", "Tone" and "Length"',
+			'src/entry.md:15: "src/pipe" has no heading "A | C"; did you mean "A | B"? Its headings are "A | B"',
+			'src/entry.md:1: "rules" has no heading "Tones"; did you mean "Tone"? Its headings are "Rules", "Tone" and "Length"',
+			'src/entry.md:3: "rules" has no heading "Style"; its headings are "Rules", "Tone" and "Length"',
+			'src/entry.md:5: "src/plain" has no heading "Tone"; it has no top-level headings, so include the whole file',
+			'src/entry.md:7: "src/quoted" has no heading "Quoted"; it has no top-level headings, so include the whole file',
+			'src/entry.md:9: "src/setext" has no heading "Tone"; its headings are "Tone and length"',
+		])
+	})
+
+	test('an include that names a heading used twice in a file fails the check', () => {
+		expect(
+			messages({
+				'src/entry.md': '![[rules#Tone]]\n',
+				'src/rules.md': '---\ncanon-id: rules\n---\n## Tone\n\nBe plain.\n\n## Tone\n\nBe kind.\n',
+			}),
+		).toEqual(['src/entry.md:1: "rules" has the heading "Tone" more than once, on lines 4 and 8; rename one'])
+	})
+
+	test('an include that names a `^name` block fails the check and says to name a heading', () => {
+		expect(
+			messages({
+				'src/entry.md': '![[rules#^tone]]\n',
+				'src/rules.md': '---\ncanon-id: rules\n---\nText.\n',
+			}),
+		).toEqual([
+			'src/entry.md:1: `![[rules#^tone]]` names a `^name` block, which canon does not support; name a heading instead, as in `![[rules#Heading]]`',
+		])
+	})
+
+	test('a `^name` line is ordinary text and reaches the target unchanged', () => {
+		const text = 'A paragraph.\n^para\n\n| a |\n|---|\n\n^table\n\nEnd.\n'
+		const result = build({ 'src/entry.md': text })
+		expect(result.problems).toEqual([])
+		expect(result.targets.get('src/entry.md')).toBe(text)
+	})
 })
 
 test('status tells current, stale, edited and missing apart', () => {
@@ -101,7 +233,7 @@ describe('every `![[` outside code that is not expanded fails the check', () => 
 	const alone =
 		'is not expanded, because an include must stand alone; give it a line of its own with a blank line above and below, or put it in backticks to keep it as text'
 	const unreadable =
-		'is not an include: write `![[id]]` or `![[id#^name]]`, with an id of letters, digits, ".", "-", "_" and "/"; or put it in backticks to keep it as text'
+		'is not an include: write `![[id]]` or `![[id#Heading]]`, with an id of letters, digits, ".", "-", "_" and "/"; or put it in backticks to keep it as text'
 	test.each([
 		[
 			'two includes on adjacent lines',
@@ -123,8 +255,17 @@ describe('every `![[` outside code that is not expanded fails the check', () => 
 			'---\nnote: |\n  ```\n---\nSee ![[src/a]].\n',
 			[`5: \`![[src/a]]\` ${alone}`],
 		],
+		[
+			'two section includes on one line',
+			'![[src/a#A]] and ![[src/a#B]]\n',
+			[`1: \`![[src/a#A]]\` ${alone}`, `1: \`![[src/a#B]]\` ${alone}`],
+		],
+		[
+			'a section include ending in `]` inside a sentence',
+			'Text ![[src/a#Options [deprecated]]] here.\n',
+			[`1: \`![[src/a#Options [deprecated]]]\` ${alone}`],
+		],
 		['an id with a space', '![[my file]]\n', [`1: \`![[my file]]\` ${unreadable}`]],
-		['a section named by heading', '![[src/a#Heading]]\n', [`1: \`![[src/a#Heading]]\` ${unreadable}`]],
 		['an include with no closing brackets', '![[src/a\n', [`1: \`![[src/a\` ${unreadable}`]],
 		[
 			'an image embed on its own line',

@@ -21,7 +21,7 @@ function outsideCode(text: string): string {
 	return out
 }
 
-// Lines that mix includes, near-includes, code and other blocks, plus any random text.
+// Lines that mix includes, near-includes, headings, code and other blocks, plus any random text.
 const line = fc.oneof(
 	fc.constantFrom(
 		'![[src/a]]',
@@ -29,6 +29,11 @@ const line = fc.oneof(
 		'![[src/a#^n]]',
 		'![[my file]]',
 		'![[src/a#Heading]]',
+		'![[src/b#Heading]]',
+		'# Heading',
+		'## Heading',
+		'Heading',
+		'-------',
 		'![[diagram.png]]',
 		'See ![[src/b]] here.',
 		'`![[src/a]]` in code',
