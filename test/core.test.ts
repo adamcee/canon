@@ -137,6 +137,18 @@ describe('an include can name a section by its heading', () => {
 			'The `check` command',
 			'## The `check` command\n\nIt writes nothing.\n',
 		],
+		[
+			'a heading that ends in `]` can be named',
+			'## Options [deprecated]\n\nOld.\n\n## Next\n',
+			'Options [deprecated]',
+			'## Options [deprecated]\n\nOld.\n',
+		],
+		[
+			'a setext heading over two lines is named with its lines joined by a space',
+			'Tone and\nlength\n---\n\nBe plain.\n',
+			'Tone and length',
+			'Tone and\nlength\n---\n\nBe plain.\n',
+		],
 	])('%s', (_, text, heading, expected) => {
 		const result = build({ 'src/entry.md': `![[src/rules#${heading}]]\n`, 'src/rules.md': text })
 		expect(result.problems).toEqual([])
@@ -146,14 +158,20 @@ describe('an include can name a section by its heading', () => {
 	test('an include that names no heading fails the check and says which headings there are', () => {
 		expect(
 			messages({
-				'src/entry.md': '![[rules#Tones]]\n\n![[rules#Style]]\n\n![[src/plain#Tone]]\n',
+				'src/entry.md':
+					'![[rules#Tones]]\n\n![[rules#Style]]\n\n![[src/plain#Tone]]\n\n![[src/quoted#Quoted]]\n\n![[src/setext#Tone]]\n\n![[rules#Length|length]]\n',
 				'src/rules.md': '---\ncanon-id: rules\n---\n# Rules\n\n## Tone\n\n> ## Quoted\n\n## Length\n',
 				'src/plain.md': 'Text.\n',
+				'src/quoted.md': '> ## Quoted\n\n- ## Listed\n',
+				'src/setext.md': 'Tone and\nlength\n---\n',
 			}),
 		).toEqual([
-			'src/entry.md:1: "rules" has no heading "Tones"; did you mean "Tone"?',
+			'src/entry.md:11: `![[rules#Length|length]]` holds an alias after `|`, which canon does not support; write `![[rules#Length]]`',
+			'src/entry.md:1: "rules" has no heading "Tones"; did you mean "Tone"? Its headings are "Rules", "Tone" and "Length"',
 			'src/entry.md:3: "rules" has no heading "Style"; its headings are "Rules", "Tone" and "Length"',
-			'src/entry.md:5: "src/plain" has no heading "Tone"; it has no headings, so include the whole file',
+			'src/entry.md:5: "src/plain" has no heading "Tone"; it has no top-level headings, so include the whole file',
+			'src/entry.md:7: "src/quoted" has no heading "Quoted"; it has no top-level headings, so include the whole file',
+			'src/entry.md:9: "src/setext" has no heading "Tone"; its headings are "Tone and length"',
 		])
 	})
 

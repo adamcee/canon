@@ -51,12 +51,23 @@ function include(source: Source, at: number, text: string, ctx: Context, stack: 
 	// An include with no heading takes the whole file, so it looks for no section.
 	const found = heading === undefined ? [] : target.sections.filter((section) => section.heading === heading)
 	if (heading !== undefined && found.length === 0) {
+		if (heading.includes('|')) {
+			// Obsidian writes a display name after `|`; canon has no use for one.
+			return fail(
+				`\`![[${id}#${heading}]]\` holds an alias after \`|\`, which canon does not support; write \`![[${id}#${heading.split('|')[0]}]]\``,
+			)
+		}
 		const known = [...new Set(target.sections.map((section) => section.heading))]
-		const hint =
-			known.length === 0
-				? '; it has no headings, so include the whole file'
-				: suggest(heading, known, `; its headings are ${list(known.map((h) => `"${h}"`))}`)
-		return fail(`"${id}" has no heading "${heading}"${hint}`)
+		if (known.length === 0) {
+			return fail(
+				`"${id}" has no heading "${heading}"; it has no top-level headings, so include the whole file`,
+			)
+		}
+		const near = closest(heading, known)
+		const headings = `headings are ${list(known.map((h) => `"${h}"`))}`
+		return fail(
+			`"${id}" has no heading "${heading}"; ${near ? `did you mean "${near}"? Its ${headings}` : `its ${headings}`}`,
+		)
 	}
 	if (found.length > 1) {
 		const lines = found.map((section) => target.header.length + section.first + 1)
@@ -138,15 +149,20 @@ function leftover(rest: string): string {
 	return `\`${embed}\` is not an include: write \`![[id]]\` or \`![[id#Heading]]\`, with an id of letters, digits, ".", "-", "_" and "/"; or put it in backticks to keep it as text`
 }
 
-/** A "did you mean" for the closest known name, or `otherwise` when none is close. */
-function suggest(name: string, known: Iterable<string>, otherwise = '; check the spelling'): string {
+function suggest(name: string, known: Iterable<string>): string {
+	const near = closest(name, known)
+	return near ? `; did you mean "${near}"?` : '; check the spelling'
+}
+
+/** The known name closest to `name`, when one is only a typo or two away. */
+function closest(name: string, known: Iterable<string>): string | undefined {
 	let best: string | undefined
 	let bestDistance = 3
 	for (const candidate of known) {
 		const d = distance(name, candidate)
 		if (d < bestDistance) [best, bestDistance] = [candidate, d]
 	}
-	return best ? `; did you mean "${best}"?` : otherwise
+	return best
 }
 
 /** Joins items as prose: "a", "a and b", "a, b and c". */

@@ -37,8 +37,8 @@ export interface Source {
 }
 
 const ID = /^[\w./-]+$/
-/** An include: `![[id]]`, or `![[id#Heading]]` with a heading that holds no `]]`. */
-export const INCLUDE = /^!\[\[([\w./-]+)(?:#((?:(?!\]\]).)+))?\]\]$/
+/** An include: `![[id]]`, or `![[id#Heading]]` with a heading that holds no `]]` but may end in `]`. */
+export const INCLUDE = /^!\[\[([\w./-]+)(?:#((?:(?!\]\]).)+\]?))?\]\]$/
 /** An id that names an image, as in Obsidian's `![[diagram.png]]`. canon does not embed images. */
 export const IMAGE = /\.(?:png|jpe?g|gif|bmp|svg|webp|avif)$/i
 
@@ -146,8 +146,12 @@ function readBody(source: Source, problems: Problem[]): void {
 			const next = headings.slice(i + 1).find((later) => later.depth <= node.depth)
 			const [start, end] = [node.children[0]?.position, node.children.at(-1)?.position]
 			return {
-				// The heading's text exactly as written, markup included.
-				heading: start && end ? body.slice(start.start.offset, end.end.offset) : '',
+				// The heading's text exactly as written, markup included. A setext heading
+				// can run over lines; a space joins them, as an include fits on one line.
+				heading:
+					start && end
+						? body.slice(start.start.offset, end.end.offset).replace(/[ \t]*\r?\n[ \t]*/g, ' ')
+						: '',
 				first: node.position!.start.line - 1,
 				last: next ? next.position!.start.line - 2 : lines.length - 1,
 			}

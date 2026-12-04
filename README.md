@@ -117,10 +117,12 @@ Be brief.
 ```
 
 - **Write the heading text exactly as it is in the file,** markup included: ``## The `check` command`` is
-  named ``![[id#The `check` command]]``. A heading that holds `]]` cannot be named.
-- **Both heading forms work:** `#` headings, and a line of text underlined with `===` or `---`.
-- **Only headings at the top level start a section.** A heading inside a list item or a block quote does
-  not.
+  named ``![[id#The `check` command]]``. A heading may end in `]`, as in `## Options [deprecated]`, but one
+  that holds `]]` cannot be named.
+- **Both heading forms work:** `#` headings, and a line of text underlined with `===` or `---`. When the
+  underlined text runs over two lines, name it with the lines joined by a space.
+- **Only top-level headings count.** A heading inside a list item or a block quote neither starts nor ends
+  a section.
 - **The section comes in as written,** heading included. `canon` does not change its heading level.
 - **A heading must be unique in its file to be included.** When two headings have the same text, an
   include that names them fails the check; rename one.
@@ -128,7 +130,8 @@ Be brief.
   that file does have.
 
 Obsidian's block names, `^name`, are not supported: an include such as `![[id#^name]]` fails the check, and
-a `^name` line in a file is ordinary text that reaches the target.
+a `^name` line in a file is ordinary text that reaches the target. Obsidian's display names are not
+supported either: `![[id#Heading|text]]` fails the check.
 
 ## Headers
 
