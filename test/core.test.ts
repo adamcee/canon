@@ -159,14 +159,17 @@ describe('an include can name a section by its heading', () => {
 		expect(
 			messages({
 				'src/entry.md':
-					'![[rules#Tones]]\n\n![[rules#Style]]\n\n![[src/plain#Tone]]\n\n![[src/quoted#Quoted]]\n\n![[src/setext#Tone]]\n\n![[rules#Length|length]]\n',
+					'![[rules#Tones]]\n\n![[rules#Style]]\n\n![[src/plain#Tone]]\n\n![[src/quoted#Quoted]]\n\n![[src/setext#Tone]]\n\n![[rules#Length|length]]\n\n![[rules#Nope|alias]]\n\n![[src/pipe#A | C]]\n',
 				'src/rules.md': '---\ncanon-id: rules\n---\n# Rules\n\n## Tone\n\n> ## Quoted\n\n## Length\n',
 				'src/plain.md': 'Text.\n',
 				'src/quoted.md': '> ## Quoted\n\n- ## Listed\n',
 				'src/setext.md': 'Tone and\nlength\n---\n',
+				'src/pipe.md': '## A | B\n',
 			}),
 		).toEqual([
 			'src/entry.md:11: `![[rules#Length|length]]` holds an alias after `|`, which canon does not support; write `![[rules#Length]]`',
+			'src/entry.md:13: "rules" has no heading "Nope|alias"; its headings are "Rules", "Tone" and "Length"',
+			'src/entry.md:15: "src/pipe" has no heading "A | C"; did you mean "A | B"? Its headings are "A | B"',
 			'src/entry.md:1: "rules" has no heading "Tones"; did you mean "Tone"? Its headings are "Rules", "Tone" and "Length"',
 			'src/entry.md:3: "rules" has no heading "Style"; its headings are "Rules", "Tone" and "Length"',
 			'src/entry.md:5: "src/plain" has no heading "Tone"; it has no top-level headings, so include the whole file',
@@ -256,6 +259,11 @@ describe('every `![[` outside code that is not expanded fails the check', () => 
 			'two section includes on one line',
 			'![[src/a#A]] and ![[src/a#B]]\n',
 			[`1: \`![[src/a#A]]\` ${alone}`, `1: \`![[src/a#B]]\` ${alone}`],
+		],
+		[
+			'a section include ending in `]` inside a sentence',
+			'Text ![[src/a#Options [deprecated]]] here.\n',
+			[`1: \`![[src/a#Options [deprecated]]]\` ${alone}`],
 		],
 		['an id with a space', '![[my file]]\n', [`1: \`![[my file]]\` ${unreadable}`]],
 		['an include with no closing brackets', '![[src/a\n', [`1: \`![[src/a\` ${unreadable}`]],

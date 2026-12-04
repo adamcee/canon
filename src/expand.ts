@@ -51,13 +51,15 @@ function include(source: Source, at: number, text: string, ctx: Context, stack: 
 	// An include with no heading takes the whole file, so it looks for no section.
 	const found = heading === undefined ? [] : target.sections.filter((section) => section.heading === heading)
 	if (heading !== undefined && found.length === 0) {
-		if (heading.includes('|')) {
-			// Obsidian writes a display name after `|`; canon has no use for one.
+		const known = [...new Set(target.sections.map((section) => section.heading))]
+		// Obsidian writes a display name after `|`. Only when the part before it is a real
+		// heading is that the likely mistake.
+		const plain = heading.split('|')[0].trim()
+		if (heading.includes('|') && known.includes(plain)) {
 			return fail(
-				`\`![[${id}#${heading}]]\` holds an alias after \`|\`, which canon does not support; write \`![[${id}#${heading.split('|')[0]}]]\``,
+				`\`![[${id}#${heading}]]\` holds an alias after \`|\`, which canon does not support; write \`![[${id}#${plain}]]\``,
 			)
 		}
-		const known = [...new Set(target.sections.map((section) => section.heading))]
 		if (known.length === 0) {
 			return fail(
 				`"${id}" has no heading "${heading}"; it has no top-level headings, so include the whole file`,
@@ -136,7 +138,9 @@ export function reportLeftovers(header: Line[], body: Line[], ctx: Context): voi
 /** The message for a `![[` that is not expanded. `rest` is the text from `![[` on. */
 function leftover(rest: string): string {
 	const text = rest.replace(/\r?\n$/, '')
-	const close = text.indexOf(']]')
+	let close = text.indexOf(']]')
+	// A heading may end in `]`, as in `![[id#Options [deprecated]]]`.
+	if (close !== -1 && text[close + 2] === ']' && text.slice(0, close).includes('#')) close++
 	const embed = close === -1 ? text.trimEnd() : text.slice(0, close + 2)
 	// Obsidian writes an image's size after a `|`, as in `![[diagram.png|300]]`.
 	const name = embed.slice(3, -2).split('|')[0]
