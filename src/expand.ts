@@ -2,7 +2,7 @@
 // line from the source files, and every line remembers which file it came from.
 import type { Nodes } from 'mdast'
 import { fromMarkdown } from 'mdast-util-from-markdown'
-import { IMAGE, INCLUDE, type Problem, type Section, type Source } from './source.ts'
+import { closest, INCLUDE, type Problem, type Section, type Source } from './source.ts'
 
 export interface Line {
 	text: string
@@ -52,14 +52,6 @@ function include(source: Source, at: number, text: string, ctx: Context, stack: 
 	const found = heading === undefined ? [] : target.sections.filter((section) => section.heading === heading)
 	if (heading !== undefined && found.length === 0) {
 		const known = [...new Set(target.sections.map((section) => section.heading))]
-		// Obsidian writes a display name after `|`. Only when the part before it is a real
-		// heading is that the likely mistake.
-		const plain = heading.split('|')[0].trim()
-		if (heading.includes('|') && known.includes(plain)) {
-			return fail(
-				`\`![[${id}#${heading}]]\` holds an alias after \`|\`, which canon does not support; write \`![[${id}#${plain}]]\``,
-			)
-		}
 		if (known.length === 0) {
 			return fail(
 				`"${id}" has no heading "${heading}"; it has no top-level headings, so include the whole file`,
@@ -87,7 +79,7 @@ function include(source: Source, at: number, text: string, ctx: Context, stack: 
 	while (body.length > 0 && isBlank(body[body.length - 1])) body = body.slice(0, -1)
 
 	// The first line takes the include's place; later lines are indented to match it.
-	const prefix = text.slice(0, text.indexOf('![['))
+	const prefix = text.slice(0, text.indexOf('<!--'))
 	const indent = prefix.replace(/\S/g, ' ')
 	const ending = /\r?\n$/.exec(text)?.[0] ?? ''
 	return body.map((line, i) => {
@@ -98,7 +90,7 @@ function include(source: Source, at: number, text: string, ctx: Context, stack: 
 }
 
 /**
- * Reports every `![[` left outside code in a rendered file: its header lines, then its body lines.
+ * Reports every `canon-includ` left outside code in a rendered file: its header lines, then its body lines.
  * It runs on the text a target gets, so an include that was not expanded never reaches a target unnoticed.
  * The body is parsed on its own, as tools that read the target set the header aside first.
  */
@@ -116,9 +108,11 @@ export function reportLeftovers(header: Line[], body: Line[], ctx: Context): voi
 	const reported = new Set(ctx.problems.map((p) => `${p.file}:${p.line}`))
 	const check = (line: Line, inCode: (at: number) => boolean, message = leftover) => {
 		const file = ctx.sources.get(line.source)!.path
-		for (let at = line.text.indexOf('![['); at !== -1; at = line.text.indexOf('![[', at + 1)) {
+		// `canon-includ` also finds a misspelled `canon-includ:` that no comment check saw, as in a header.
+		const word = 'canon-includ'
+		for (let at = line.text.indexOf(word); at !== -1; at = line.text.indexOf(word, at + 1)) {
 			if (inCode(at) || reported.has(`${file}:${line.line}`)) continue
-			ctx.problems.push({ file, line: line.line, message: message(line.text.slice(at)) })
+			ctx.problems.push({ file, line: line.line, message: message(line.text, at) })
 		}
 	}
 	// A header holds no code, and a line of its own would break its YAML, so the only fix is to remove it.
@@ -126,7 +120,7 @@ export function reportLeftovers(header: Line[], body: Line[], ctx: Context): voi
 		check(
 			line,
 			() => false,
-			() => 'a header cannot hold `![[`; remove it',
+			() => 'a header cannot hold `canon-include`; remove it',
 		)
 	let offset = 0
 	for (const line of body) {
@@ -135,22 +129,22 @@ export function reportLeftovers(header: Line[], body: Line[], ctx: Context): voi
 	}
 }
 
-/** The message for a `![[` that is not expanded. `rest` is the text from `![[` on. */
-function leftover(rest: string): string {
-	const text = rest.replace(/\r?\n$/, '')
-	let close = text.indexOf(']]')
-	// A heading may end in `]`, as in `![[id#Options [deprecated]]]`.
-	if (close !== -1 && text[close + 2] === ']' && text.slice(0, close).includes('#')) close++
-	const embed = close === -1 ? text.trimEnd() : text.slice(0, close + 2)
-	// Obsidian writes an image's size after a `|`, as in `![[diagram.png|300]]`.
-	const name = embed.slice(3, -2).split('|')[0]
-	if (close !== -1 && IMAGE.test(name)) {
-		return `\`${embed}\` is an image embed, which canon does not support yet; use a Markdown image, such as \`![text](${name})\``
+/** The message for a `canon-includ` at `at` in `text` that is not expanded. */
+function leftover(text: string, at: number): string {
+	// Quote the comment around it when there is one, or else the rest of the line.
+	const open = text.lastIndexOf('<!--', at)
+	const start = open === -1 || text.slice(open, at).includes('-->') ? at : open
+	const close = text.indexOf('-->', at)
+	const shown = text.slice(start, close === -1 ? undefined : close + 3).trim()
+	// Text after the `-->` keeps the line from being an include. A heading that holds `-->` does the same.
+	if (INCLUDE.test(shown) && text.slice(0, start).trim() === '' && text.slice(close + 3).trim() !== '') {
+		const heading = shown.includes('#') ? ', or rename the heading if it holds `-->`' : ''
+		return `\`${shown}\` ends at its first \`-->\`, and text follows it on this line; move that text to a line of its own${heading}`
 	}
-	if (INCLUDE.test(embed)) {
-		return `\`${embed}\` is not expanded, because an include must stand alone; give it a line of its own with a blank line above and below, or put it in backticks to keep it as text`
+	if (INCLUDE.test(shown)) {
+		return `\`${shown}\` is not expanded, because an include must stand alone; give it a line of its own with a blank line above and below, or put it in backticks to keep it as text`
 	}
-	return `\`${embed}\` is not an include: write \`![[id]]\` or \`![[id#Heading]]\`, with an id of letters, digits, ".", "-", "_" and "/"; or put it in backticks to keep it as text`
+	return `\`${shown}\` is not an include: write \`<!-- canon-include: id -->\` or \`<!-- canon-include: id#Heading -->\`, with an id of letters, digits, ".", "-", "_" and "/"; or put it in backticks to keep it as text`
 }
 
 function suggest(name: string, known: Iterable<string>): string {
@@ -158,30 +152,6 @@ function suggest(name: string, known: Iterable<string>): string {
 	return near ? `; did you mean "${near}"?` : '; check the spelling'
 }
 
-/** The known name closest to `name`, when one is only a typo or two away. */
-function closest(name: string, known: Iterable<string>): string | undefined {
-	let best: string | undefined
-	let bestDistance = 3
-	for (const candidate of known) {
-		const d = distance(name, candidate)
-		if (d < bestDistance) [best, bestDistance] = [candidate, d]
-	}
-	return best
-}
-
 /** Joins items as prose: "a", "a and b", "a, b and c". */
 const list = (items: (string | number)[]): string =>
 	items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`
-
-/** Edit distance between two strings (Levenshtein). */
-function distance(a: string, b: string): number {
-	let row = Array.from({ length: b.length + 1 }, (_, j) => j)
-	for (let i = 1; i <= a.length; i++) {
-		const next = [i]
-		for (let j = 1; j <= b.length; j++) {
-			next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
-		}
-		row = next
-	}
-	return row[b.length]
-}

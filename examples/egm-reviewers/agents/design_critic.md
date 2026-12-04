@@ -4,7 +4,7 @@ description: Hostile Design Critic persona focused on system architecture, scala
 license: Apache-2.0
 ---
 
-![[core-mandates#Core Mandates (Universal Goldfish Context)]]
+<!-- canon-include: core-mandates#Core Mandates (Universal Goldfish Context) -->
 
 ---
 
