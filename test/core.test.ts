@@ -68,7 +68,7 @@ test('an include needs only a line of its own, and can follow a list marker', ()
 test('the spaces inside an include are optional, and tabs work too', () => {
 	const result = build({
 		'src/entry.md':
-			'<!--canon-include:src/a-->\n\n<!--\tcanon-include:\tsrc/b#Tone\t-->\n\n<!--canon-include:src/a--->\n',
+			'<!--canon-include:src/a-->\n\n<!--\tcanon-include :\tsrc/b#Tone\t-->\n\n<!--canon-include:src/a--->\n',
 		'src/a.md': 'A.\n',
 		'src/a-.md': 'A dash.\n',
 		'src/b.md': '## Tone\n',
@@ -244,7 +244,8 @@ describe('every `canon-include` outside code that is not expanded fails the chec
 	const unreadable =
 		'is not an include: write `<!-- canon-include: id -->` or `<!-- canon-include: id#Heading -->`, with an id of letters, digits, ".", "-", "_" and "/"; or put it in backticks to keep it as text'
 	const after =
-		'ends at its first `-->`, and text follows it on this line; move that text to a line of its own, or rename the heading if it holds `-->`'
+		'ends at its first `-->`, and text follows it on this line; move that text to a line of its own'
+	const afterHeading = `${after}, or rename the heading if it holds \`-->\``
 	const inBlock = (line: number) =>
 		`this include is inside the HTML block that starts on line ${line}; put a blank line above and below it`
 	const include = '<!-- canon-include: src/a -->'
@@ -276,13 +277,16 @@ describe('every `canon-include` outside code that is not expanded fails the chec
 		[
 			'two section includes on one line',
 			'<!-- canon-include: src/a#A --> <!-- canon-include: src/a#B -->\n',
-			[`1: \`<!-- canon-include: src/a#A -->\` ${after}`, `1: \`<!-- canon-include: src/a#B -->\` ${alone}`],
+			[
+				`1: \`<!-- canon-include: src/a#A -->\` ${afterHeading}`,
+				`1: \`<!-- canon-include: src/a#B -->\` ${alone}`,
+			],
 		],
 		['text after an include', `${include} and more\n`, [`1: \`${include}\` ${after}`]],
 		[
 			'a heading that holds `-->`',
 			'<!-- canon-include: src/a#Tone -- with --> arrow -->\n',
-			[`1: \`<!-- canon-include: src/a#Tone -- with -->\` ${after}`],
+			[`1: \`<!-- canon-include: src/a#Tone -- with -->\` ${afterHeading}`],
 		],
 		[
 			'an include under a comment left open',
@@ -340,6 +344,7 @@ describe('a comment that starts with a word close to `canon-include:` fails the 
 		['`canon:`', '<!-- canon: src/a -->\n', 1, 'canon:'],
 		['`canon-include` with no colon', '<!-- canon-include src/a -->\n', 1, 'canon-include'],
 		['in a sentence', 'See <!-- Canon-Include: src/a --> here.\n', 1, 'Canon-Include:'],
+		['with a space before the colon', '<!-- canon-includ : src/a -->\n', 1, 'canon-includ:'],
 		['over two lines', '<!-- canon-includ:\nsrc/a -->\n', 1, 'canon-includ:'],
 		['on the line after `<!--`', 'Text.\n\n<!--\ncanon-includ: src/a\n-->\n', 4, 'canon-includ:'],
 		['in an HTML block', '<div>\n<!-- canon-includ: src/a -->\n</div>\n', 2, 'canon-includ:'],

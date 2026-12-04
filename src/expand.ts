@@ -138,7 +138,8 @@ function leftover(text: string, at: number): string {
 	const shown = text.slice(start, close === -1 ? undefined : close + 3).trim()
 	// Text after the `-->` keeps the line from being an include. A heading that holds `-->` does the same.
 	if (INCLUDE.test(shown) && text.slice(0, start).trim() === '' && text.slice(close + 3).trim() !== '') {
-		return `\`${shown}\` ends at its first \`-->\`, and text follows it on this line; move that text to a line of its own, or rename the heading if it holds \`-->\``
+		const heading = shown.includes('#') ? ', or rename the heading if it holds `-->`' : ''
+		return `\`${shown}\` ends at its first \`-->\`, and text follows it on this line; move that text to a line of its own${heading}`
 	}
 	if (INCLUDE.test(shown)) {
 		return `\`${shown}\` is not expanded, because an include must stand alone; give it a line of its own with a blank line above and below, or put it in backticks to keep it as text`

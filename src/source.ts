@@ -41,9 +41,9 @@ const ID = /^[\w./-]+$/
  * An include: `<!-- canon-include: id -->`, or `<!-- canon-include: id#Heading -->` with a heading
  * that holds no `-->`. No Markdown formatter changes an HTML comment on a line of its own.
  */
-export const INCLUDE = /^<!--[ \t]*canon-include:[ \t]*([\w./-]+)(?:#((?:(?!-->).)+?))?[ \t]*-->$/
-/** Each `<!--` and the first word after it, up to and including a `:`. */
-const COMMENT_WORD = /<!--\s*([^\s:]*:?)/g
+export const INCLUDE = /^<!--[ \t]*canon-include[ \t]*:[ \t]*([\w./-]+)(?:#((?:(?!-->).)+?))?[ \t]*-->$/
+/** Each `<!--` and the first word after it, with the `:` that ends it, which may follow a space. */
+const COMMENT_WORD = /<!--\s*([^\s:]*)[ \t]*(:?)/g
 
 /** Splits text into lines and keeps each line's ending, so joining them gives the text back. */
 export const splitLines = (text: string): string[] => (text === '' ? [] : text.split(/(?<=\n)/))
@@ -147,7 +147,7 @@ function readBody(source: Source, problems: Problem[]): void {
 			// A first word that starts with `canon-` is meant for canon too, as in `canon-import:`.
 			// An HTML block can hold several comments, so each one is checked.
 			for (const match of node.value.matchAll(COMMENT_WORD)) {
-				const word = match[1]
+				const word = match[1] + match[2]
 				if (
 					word &&
 					word !== 'canon-include:' &&
