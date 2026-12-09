@@ -1,0 +1,4 @@
+canon: 1
+sources: [skills]
+targets: ["skills/*.md"]
+out: dist

@@ -131,3 +131,11 @@ test('a header that breaks its type stops tangle, and nothing is written', () =>
 	})
 	expect(existsSync(join(root, 'dist'))).toBe(false)
 })
+
+test('the typed example passes the check', () => {
+	expect(canon('check', join(import.meta.dirname, '../examples/typed-skill'))).toEqual({
+		code: 0,
+		stdout: 'canon: 1 target(s), no problems\n',
+		stderr: '',
+	})
+})

@@ -134,9 +134,64 @@ Be brief.
 
 ## Headers
 
-`canon` reads only the header keys that start with `canon-`, and the only one is `canon-id`. Every other
-key, a plain `id:` included, is left to the tools that read your files. A target keeps its source's header
-as written, `canon-id:` line included. A header that is not valid YAML fails the check.
+`canon` reads only the header keys that start with `canon-`: `canon-id` and `canon-type`. Every other
+key, a plain `id:` included, is left to the tools that read your files, unless the file has a type. A
+target keeps its source's header as written, `canon-` lines included. A header that is not valid YAML
+fails the check.
+
+### Types
+
+A file can name its type in its header with `canon-type: skill`. Its type's schema is
+`schemas/skill.json`, a [JSON Schema](https://json-schema.org) file in the `schemas` folder at the project
+root. `canon check` checks the header of every typed file against its schema, and reports a missing key, a
+misspelled key or a wrong value with the file, the line and the fix:
+
+```
+skills/review.md:5: the skill header has no key `modle`; did you mean `model`?
+```
+
+A file with no `canon-type` is not checked. Types share rules through a base schema. `schemas/base.json`
+requires a `description`:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": { "description": { "type": "string" } },
+  "required": ["description"]
+}
+```
+
+`schemas/skill.json` adds `name` and `model` to it:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "$ref": "base.json",
+  "properties": {
+    "name": { "type": "string" },
+    "model": { "enum": ["opus", "sonnet", "haiku"] }
+  },
+  "required": ["name"],
+  "unevaluatedProperties": false
+}
+```
+
+- **`unevaluatedProperties: false` rejects any key that neither schema describes.** Without it, an unknown
+  key passes. `additionalProperties: false` cannot see the keys described in `base.json`, so it rejects
+  them; use `unevaluatedProperties`.
+- **A schema checks the header's keys as YAML reads them, minus the `canon-` keys.** `canon` checks those
+  itself, so no schema lists or requires them.
+- **A type is a plain name,** with no `/` and no `.`. Every `.json` file in `schemas/` and its subfolders is
+  checked, even one that no file uses.
+- **A `$ref` names another file in `schemas/` by its path from the schema that holds it,** as in
+  `base.json` or `shared/hooks.json#/$defs/hook`. A schema cannot refer to a URL, and cannot have its own
+  `$id`.
+- **Schemas use JSON Schema 2020-12.** Leave out `$schema`, or set it to that draft. A misspelled keyword
+  fails the check. `format` is not supported.
+
+[`examples/typed-skill`](examples/typed-skill) holds one skill file and these two schemas.
 
 ## Commands
 
@@ -167,7 +222,6 @@ Tangling the same sources twice gives the same lock, byte for byte.
 
 `canon` adds each of these when a real file needs it:
 
-- **Checked headers:** a schema for each kind of file that rejects a misspelled key.
 - **Named values:** define a fact once and refer to it by name in prose.
 - **Variants:** keep or drop text for each tool, from one source.
 - **Pinned includes:** include a file as it was at one hash.
@@ -180,5 +234,6 @@ npm run check    # lint, types and tests
 npm run format   # apply lint and format fixes
 ```
 
-The code is four files in [`src`](src): `source.ts` reads one file, `expand.ts` replaces includes,
-`tangle.ts` builds targets and the lock, and `cli.ts` is the only part that touches the disk.
+The code is five files in [`src`](src): `source.ts` reads one file, `expand.ts` replaces includes,
+`types.ts` checks headers against their types, `tangle.ts` builds targets and the lock, and `cli.ts` is
+the only part that touches the disk.
