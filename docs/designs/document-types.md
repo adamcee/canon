@@ -117,6 +117,7 @@ Each loaded file is compiled on its own first, so a mistake in `base.json` names
 - **A list of required and allowed keys in `canon.yaml`.** It needs no dependency and gives the same messages for keys. It cannot check values, and it is a format of canon's own.
 - **canon joins the base and the type itself,** from a `base:` key in `canon.yaml`, and adds `unevaluatedProperties: false` on its own. The schemas would be shorter, but canon would have its own rule for joining schemas, and a type could not choose to allow unknown keys.
 - **A `types` map in `canon.yaml`** from each type name to a schema path. It lets a schema move or be renamed without changing any header, and lets two types share one schema. Dropped: neither is needed yet, the map is one more list to keep in step with the folder, and it adds three failure cases.
+- **Zod, Valibot or ArkType schemas in `schemas/<type>.ts`,** checked through the shared Standard Schema interface. Dropped for now: canon would run user code, lose "did you mean", and give editors nothing to read. A Zod schema can write its JSON Schema file with `z.toJSONSchema()` instead. Native support is worth its one short run when a header needs a check JSON Schema cannot express.
 - **remark-lint-frontmatter-schema or remark-lint-frontmatter-validation.** Both check a header against JSON Schema, but neither reports the key's line or names the misspelled key (issue 12).
 
 ## Open questions
