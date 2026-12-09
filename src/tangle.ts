@@ -5,6 +5,7 @@ import { posix } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { type Line, render, reportLeftovers } from './expand.ts'
 import { type Problem, parseSource, type Source } from './source.ts'
+import { checkTypes } from './types.ts'
 
 export const CONFIG_FILE = 'canon.yaml'
 export const LOCK_FILE = 'canon.lock.json'
@@ -82,12 +83,21 @@ export function readConfig(text: string, problems: Problem[]): Config | undefine
 	return config
 }
 
-/** Builds every target in memory. `files` maps a path from the project root to that file's text. */
-export function tangle(config: Config, files: Map<string, string>): Result {
+/**
+ * Builds every target in memory. `files` maps a path from the project root to that file's text,
+ * and `schemas` does the same for each `.json` file in schemas/.
+ */
+export function tangle(
+	config: Config,
+	files: Map<string, string>,
+	schemas = new Map<string, string>(),
+): Result {
 	const problems: Problem[] = []
 	const sources = new Map<string, Source>()
+	const parsed: Source[] = []
 	for (const path of [...files.keys()].sort()) {
 		const source = parseSource(path, files.get(path)!, problems)
+		parsed.push(source)
 		const clash = sources.get(source.id)
 		if (clash) {
 			problems.push({
@@ -99,6 +109,8 @@ export function tangle(config: Config, files: Map<string, string>): Result {
 			sources.set(source.id, source)
 		}
 	}
+
+	checkTypes(parsed, schemas, problems)
 
 	for (const pattern of config.targets) {
 		if (![...files.keys()].some((path) => posix.matchesGlob(path, pattern))) {

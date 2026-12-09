@@ -98,3 +98,44 @@ test('the example builds files identical to the originals, and its committed out
 		)
 	}
 })
+
+test('check reads the schemas in schemas/ and its subfolders', () => {
+	const root = project({
+		'canon.yaml': config,
+		'agents/reviewer.md': '---\ncanon-type: agent\n---\nText.\n',
+		'shared/rules.md': '---\ncanon-type: rule\n---\nRule.\n',
+		'schemas/agent.json': '{}',
+		'schemas/types/rule.json': '{}',
+	})
+	expect(canon('check', root)).toEqual({
+		code: 1,
+		stdout: '',
+		stderr:
+			'shared/rules.md:2: no type `rule`: there is no schemas/rule.json; create it, or check the spelling\ncanon: 1 problem(s); nothing written\n',
+	})
+})
+
+test('a header that breaks its type stops tangle, and nothing is written', () => {
+	const root = project({
+		'canon.yaml': config,
+		'agents/reviewer.md': '---\ncanon-type: agent\nname: reviewer\nmodle: opus\n---\nText.\n',
+		'shared/rules.md': 'Rule.\n',
+		'schemas/agent.json':
+			'{ "properties": { "name": { "type": "string" }, "model": { "type": "string" } }, "unevaluatedProperties": false }',
+	})
+	expect(canon('tangle', root)).toEqual({
+		code: 1,
+		stdout: '',
+		stderr:
+			'agents/reviewer.md:4: the agent header has no key `modle`; did you mean `model`?\ncanon: 1 problem(s); nothing written\n',
+	})
+	expect(existsSync(join(root, 'dist'))).toBe(false)
+})
+
+test('the typed example passes the check', () => {
+	expect(canon('check', join(import.meta.dirname, '../examples/typed-skill'))).toEqual({
+		code: 0,
+		stdout: 'canon: 1 target(s), no problems\n',
+		stderr: '',
+	})
+})

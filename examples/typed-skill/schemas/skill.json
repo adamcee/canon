@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "$ref": "base.json",
+  "properties": {
+    "name": { "type": "string" },
+    "model": { "enum": ["opus", "sonnet", "haiku"] }
+  },
+  "required": ["name"],
+  "unevaluatedProperties": false
+}

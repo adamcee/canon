@@ -34,9 +34,13 @@ export interface Source {
 	includes: Map<number, Include>
 	/** Sections, in file order. Two can share a heading. */
 	sections: Section[]
+	/** The type the header names with `canon-type`, and the 1-based line of that key. */
+	type?: { name: string; line: number }
 }
 
 const ID = /^[\w./-]+$/
+/** A type is a plain name, so `schemas/<type>.json` is one file in `schemas/` itself. */
+const TYPE = /^[\w-]+$/
 /**
  * An include: `<!-- canon-include: id -->`, or `<!-- canon-include: id#Heading -->` with a heading
  * that holds no `-->`. No Markdown formatter changes an HTML comment on a line of its own.
@@ -95,8 +99,11 @@ function readHeader(source: Source, problems: Problem[]): void {
 	const lineOf = (key: string) => header.findIndex((line) => line.startsWith(`${key}:`)) + 1 || 1
 	for (const [key, value] of Object.entries(data as object)) {
 		if (!key.startsWith('canon-')) continue
-		if (key !== 'canon-id') {
-			problem(lineOf(key), `unknown header key "${key}"; the only canon key is canon-id`)
+		if (key === 'canon-type') {
+			if (typeof value === 'string' && TYPE.test(value)) source.type = { name: value, line: lineOf(key) }
+			else problem(lineOf(key), 'write the type as a name, as in `canon-type: skill`')
+		} else if (key !== 'canon-id') {
+			problem(lineOf(key), `unknown header key "${key}"; the canon keys are canon-id and canon-type`)
 		} else if (typeof value === 'string' && ID.test(value)) {
 			source.id = value
 		} else if (typeof value === 'number' || typeof value === 'boolean') {
