@@ -82,3 +82,22 @@ test('after a clean check, no target holds `canon-includ` outside code', () => {
 		{ numRuns: 500 },
 	)
 })
+
+test('schemas change nothing for files with no `canon-type`', () => {
+	const schemas = new Map([
+		['schemas/base.json', '{ "type": "object", "required": ["description"] }'],
+		['schemas/skill.json', '{ "$ref": "base.json", "unevaluatedProperties": false }'],
+	])
+	// A header with keys that the skill type would reject, as in a file that is not typed.
+	const header = fc.constantFrom('', '---\nmodle: opus\n---\n', '---\ncanon-id: x\nname: 1\n---\n')
+	fc.assert(
+		fc.property(header, file, file, (top, entry, a) => {
+			const files = new Map([
+				['src/entry.md', top + entry],
+				['src/a.md', a],
+			])
+			expect(tangle(config, files, schemas)).toEqual(tangle(config, files))
+		}),
+		{ numRuns: 200 },
+	)
+})

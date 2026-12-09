@@ -94,8 +94,10 @@ export function tangle(
 ): Result {
 	const problems: Problem[] = []
 	const sources = new Map<string, Source>()
+	const parsed: Source[] = []
 	for (const path of [...files.keys()].sort()) {
 		const source = parseSource(path, files.get(path)!, problems)
+		parsed.push(source)
 		const clash = sources.get(source.id)
 		if (clash) {
 			problems.push({
@@ -108,7 +110,7 @@ export function tangle(
 		}
 	}
 
-	checkTypes(sources.values(), schemas, problems)
+	checkTypes(parsed, schemas, problems)
 
 	for (const pattern of config.targets) {
 		if (![...files.keys()].some((path) => posix.matchesGlob(path, pattern))) {
