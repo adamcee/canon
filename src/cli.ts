@@ -22,6 +22,7 @@ import {
 	status,
 	tangle,
 } from './tangle.ts'
+import { SCHEMAS } from './types.ts'
 
 const USAGE = `usage: canon <command> [project folder]
 
@@ -106,7 +107,24 @@ function load(root: string): { config?: Config; result?: Result; problems: Probl
 			files.set(path, readUtf8(root, path, problems))
 		}
 	}
-	const result = tangle(config, files)
+	// Every schema is read, so a broken one fails even when no source uses it.
+	const schemas = new Map<string, string>()
+	if (existsSync(join(root, SCHEMAS))) {
+		for (const name of readdirSync(join(root, SCHEMAS), { recursive: true, encoding: 'utf8' })) {
+			if (!name.endsWith('.json')) continue
+			const path = join(SCHEMAS, name).split(sep).join('/')
+			if (!within(root, join(root, path))) {
+				problems.push({
+					file: path,
+					line: 1,
+					message: 'this links to a file outside the project; copy the file in',
+				})
+				continue
+			}
+			schemas.set(path, readUtf8(root, path, problems))
+		}
+	}
+	const result = tangle(config, files, schemas)
 	return { config, result, problems: [...problems, ...result.problems] }
 }
 

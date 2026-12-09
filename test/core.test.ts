@@ -416,7 +416,7 @@ describe('canon reads only header keys that start with `canon-`', () => {
 			messages({ 'src/entry.md': '---\nname: a\ncanon-id: my file\ncanon-idd: x\n---\nText.\n' }),
 		).toEqual([
 			'src/entry.md:3: write the id as `canon-id: name`, using letters, digits, ".", "-", "_" and "/"',
-			'src/entry.md:4: unknown header key "canon-idd"; the only canon key is canon-id',
+			'src/entry.md:4: unknown header key "canon-idd"; the canon keys are canon-id and canon-type',
 		])
 	})
 })
