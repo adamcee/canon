@@ -4,7 +4,7 @@ Issue: https://github.com/adamcee/canon/issues/11
 
 ## Overview
 
-A source file can name its type in its header with `canon-type: skill`. `canon.yaml` maps each type to a JSON Schema file. `canon check` checks the header of every typed file against its type's schema. A missing key, a misspelled key or a wrong value fails, and the message gives the file, the line and the fix.
+A source file can name its type in its header with `canon-type: skill`, and the type's JSON Schema is `schemas/skill.json`. `canon check` checks the header of every typed file against its type's schema. A missing key, a misspelled key or a wrong value fails, and the message gives the file, the line and the fix.
 
 ## Problem
 
@@ -29,25 +29,24 @@ canon's first real use is the skill and agent files of chameleon-harness. Claude
 
 ## Design
 
-### canon.yaml
+### Where schemas live
 
-A new optional key, `types`, maps each type name to a schema file, by path from the project root:
+A type's schema is `schemas/<type>.json`, from the project root. `canon.yaml` gains no key.
 
-```yaml
-canon: 1
-sources: [agents, skills, shared]
-targets: ["agents/*.md", "skills/*/SKILL.md"]
-out: dist
-types:
-  skill: schemas/skill.json
-  agent: schemas/agent.json
+```
+canon.yaml
+schemas/
+  base.json
+  skill.json
+  agent.json
+skills/…
 ```
 
-A path is checked like a `sources` folder: inside the project, with `/` between folders.
+`base.json` is a type like any other. No source names it, so nothing is checked against it on its own.
 
 ### The header key
 
-`canon-type: skill` names the file's type. canon already reads every `canon-` key itself, and `canon-type` joins `canon-id` as a key it knows. Its value must be text naming a type listed under `types`.
+`canon-type: skill` names the file's type. canon already reads every `canon-` key itself, and `canon-type` joins `canon-id` as a key it knows. Its value must be a plain name, with no `/` and no `.`, and `schemas/` must hold a file of that name with `.json` added.
 
 ### What a schema checks
 
@@ -70,7 +69,7 @@ Schemas use JSON Schema 2020-12. A type schema shares rules with a base schema t
 
 `base.json` here requires `description`. `unevaluatedProperties: false` rejects any key that neither the type schema nor the base describes. Without it, unknown keys pass. The older `additionalProperties: false` cannot see keys described in a `$ref`, so it rejects the base's own keys. The README shows `unevaluatedProperties: false` and says both.
 
-canon loads each schema named under `types`, then every file a schema names in a `$ref`, following each file once. A `$ref` that starts with `#` stays inside its file, and a fragment such as `base.json#/$defs/hook` loads `base.json`. canon registers each schema under its path from the project root, so `"$ref": "base.json"` in `schemas/skill.json` resolves to `schemas/base.json`. Schema files are read as sources are: UTF-8 only, and inside the project.
+canon loads every `.json` file in `schemas/` and its subfolders. canon registers each schema under its path from the project root, so `"$ref": "base.json"` in `schemas/skill.json` resolves to `schemas/base.json`, and a fragment such as `base.json#/$defs/hook` points into that file. A `$ref` that starts with `#` stays inside its file. A `$ref` must name a file in `schemas/`. Schema files are read as sources are: UTF-8 only, and inside the project.
 
 ### Checking
 
@@ -98,29 +97,26 @@ Each ajv error becomes one problem. Errors are not merged, so an `anyOf` with tw
 
 | Mistake | Where | Message |
 |---|---|---|
-| `canon-type` names a type `types` does not list | The `canon-type` line | no type `skil`; did you mean `skill`? |
-| `canon-type` is not text | The `canon-type` line | write the type as `canon-type: name` |
-| `canon-type` is set and `canon.yaml` has no `types` | The `canon-type` line | canon.yaml lists no types; add `types:` with this one |
-| `types` is not a map of names to paths | `canon.yaml` | set `types` to type names and schema paths, as in `skill: schemas/skill.json` |
-| A schema file is missing | `canon.yaml` | the schema file `schemas/skil.json` does not exist |
+| `canon-type` names a type with no schema file | The `canon-type` line | no type `skil`: there is no schemas/skil.json; did you mean `skill`? |
+| `canon-type` is not a plain name | The `canon-type` line | write the type as a name, as in `canon-type: skill` |
 | A schema file is not JSON, or ajv rejects it | Line 1 of that schema file | ajv's message, naming the file that holds the mistake |
 | `$schema` names another draft | Line 1 of that schema file | canon reads JSON Schema 2020-12; set `$schema` to https://json-schema.org/draft/2020-12/schema |
 | A schema has its own `$id` | Line 1 of that schema file | remove `$id`; canon names schemas by their path |
-| A `$ref` to a URL or outside the project | Line 1 of that schema file | copy the schema into the project and refer to it by path |
+| A `$ref` to a URL or to a file not in `schemas/` | Line 1 of that schema file | copy the schema into schemas/ and refer to it by path |
 | A `$ref` cycle with nothing in between | Line 1 of that schema file | this schema refers to itself through `$ref` |
 
-Each loaded file is compiled on its own first, so a mistake in `base.json` names `base.json`, not the type that uses it. canon catches every error ajv throws, including a stack overflow from a `$ref` cycle.
+Each loaded file is compiled on its own first, so a mistake in `base.json` names `base.json`, not the type that uses it, and a broken schema fails even when no source uses it. canon catches every error ajv throws, including a stack overflow from a `$ref` cycle.
 
 ### Where the code goes
 
-`src/cli.ts` is the only part that touches the disk, so it reads the schema files and their `$ref` files and hands their text to the core. `src/types.ts` compiles them and checks each typed source. A problem stops `tangle`, as every other problem does.
+`src/cli.ts` is the only part that touches the disk, so it reads every file in `schemas/` and hands their paths and text to the core. `src/types.ts` compiles them and checks each typed source. A problem stops `tangle`, as every other problem does.
 
 ## Alternatives
 
 - **A `header` wrapper,** so a schema checks `{ "header": { … } }` and a later headings check adds a sibling key. Dropped: nothing reads headings yet, every schema gets one more level, an editor cannot use a wrapped schema for the header, and a schema written without the wrapper fails confusingly. canon is new, so the shape can change when a body check comes.
 - **A list of required and allowed keys in `canon.yaml`.** It needs no dependency and gives the same messages for keys. It cannot check values, and it is a format of canon's own.
 - **canon joins the base and the type itself,** from a `base:` key in `canon.yaml`, and adds `unevaluatedProperties: false` on its own. The schemas would be shorter, but canon would have its own rule for joining schemas, and a type could not choose to allow unknown keys.
-- **The type's name is its schema file's name,** so `canon.yaml` needs only a folder. The base schema would then count as a type too.
+- **A `types` map in `canon.yaml`** from each type name to a schema path. It lets a schema move or be renamed without changing any header, and lets two types share one schema. Dropped: neither is needed yet, the map is one more list to keep in step with the folder, and it adds three failure cases.
 - **remark-lint-frontmatter-schema or remark-lint-frontmatter-validation.** Both check a header against JSON Schema, but neither reports the key's line or names the misspelled key (issue 12).
 
 ## Open questions
@@ -129,8 +125,7 @@ Each has a default the plan follows.
 
 1. **What a schema checks:** the header itself (default, changed after the goldfish review), or `{ "header": { … } }`.
 2. **Joining the base:** the user writes `$ref` and `unevaluatedProperties` (default), or canon joins a `base:` schema itself.
-3. **Naming types:** a `types` map in `canon.yaml` (default), or the schema file's name.
-4. **ajv's strict mode:** on, with `strictTypes` off (default), or off.
+3. **ajv's strict mode:** on, with `strictTypes` off (default), or off.
 
 ## Cost
 
