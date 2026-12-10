@@ -367,6 +367,7 @@ describe('canon reads only folders and regular files', () => {
 	}
 	const folder = async (path: string) => mkdirSync(path)
 	const selfLink = async (path: string) => symlinkSync(basename(path), path)
+	const deadLink = async (path: string) => symlinkSync('nowhere', path)
 	const notFile = (kind: string) => `this is ${kind}, but canon reads a file here; move or delete it`
 
 	test.skipIf(process.platform === 'win32').each([
@@ -374,6 +375,12 @@ describe('canon reads only folders and regular files', () => {
 		['a named pipe', 'canon.yaml', pipe, notFile('a named pipe')],
 		['a folder', 'canon.yaml', folder, notFile('a folder')],
 		['a link to itself', 'canon.yaml', selfLink, 'this symbolic link leads back to itself; delete it'],
+		[
+			'a link to nothing',
+			'canon.yaml',
+			deadLink,
+			'this symbolic link points to nothing; fix it or delete it',
+		],
 		['a socket', 'shared/rules.md', socket, notFile('a socket')],
 		['a socket', 'schemas/skill.json', socket, notFile('a socket')],
 		['a named pipe', 'shared/rules.md', pipe, notFile('a named pipe')],

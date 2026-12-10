@@ -169,7 +169,11 @@ function load(root: string): { config?: Config; result?: Result; problems: Probl
 		return { problems }
 	}
 	if (!configStat) {
-		problems.push({ file: CONFIG_FILE, line: 1, message: `no ${CONFIG_FILE} in ${root}; create one` })
+		// stat follows a link, so a link to nothing looks like no file. lstat sees the link itself.
+		const message = lstatSync(join(root, CONFIG_FILE), { throwIfNoEntry: false })
+			? 'this symbolic link points to nothing; fix it or delete it'
+			: `no ${CONFIG_FILE} in ${root}; create one`
+		problems.push({ file: CONFIG_FILE, line: 1, message })
 		return { problems }
 	}
 	if (!configStat.isFile()) {
