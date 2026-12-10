@@ -40,7 +40,7 @@ function holds(folder: string, path: string): boolean {
 
 /**
  * The first symbolic link on the way from the project folder down to a path inside it, if there is one.
- * The project folder itself may be a link; only the folders canon writes into are checked.
+ * The project folder itself may be a link; only the path below it is checked.
  */
 function firstLink(root: string, path: string): string | undefined {
 	let current = ''
@@ -98,7 +98,8 @@ function filesIn(root: string, folder: string, ext: string, problems: Problem[])
 		} catch (error) {
 			if (errorCode(error) === 'ELOOP') problem(path, 'this symbolic link leads back to itself; delete it')
 			else if (errorCode(error) !== 'ENOENT') throw error
-			else if (path.endsWith(ext)) problem(path, 'this symbolic link points to no file; fix it or delete it')
+			// A dead link may have been meant as a folder, so it fails whatever its name.
+			else problem(path, 'this symbolic link points to nothing; fix it or delete it')
 			return
 		}
 		const isFolder = statSync(full).isDirectory()
@@ -443,7 +444,10 @@ function main(): number {
 	}
 	const [command, root = '.', ...rest] = args
 	// An option canon does not know is not a project folder, and neither is a second folder.
-	if (!['check', 'tangle', 'status'].includes(command) || root.startsWith('-') || rest.length > 0) {
+	const option = args.find((arg) => arg.startsWith('-'))
+	if (option) console.error(`canon: unknown option ${option}`)
+	else if (rest.length > 0) console.error(`canon: give one project folder; "${rest[0]}" is a second one`)
+	if (!['check', 'tangle', 'status'].includes(command) || option || rest.length > 0) {
 		console.log(USAGE)
 		return command === undefined ? 0 : 1
 	}

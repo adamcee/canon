@@ -460,6 +460,24 @@ describe('a byte-order mark', () => {
 		expect(result.problems).toEqual([])
 		expect(result.targets.get('src/entry.md')).toBe('Intro.\n\nBe kind.\n')
 	})
+
+	test('in a file with no header does not shift its headings, so a section is found by name', () => {
+		const result = build({
+			'src/entry.md': '<!-- canon-include: src/plain#Sub -->\n',
+			'src/plain.md': '\uFEFF# Plain\n\nBody.\n\n## Sub\n\nText.\n',
+		})
+		expect(result.problems).toEqual([])
+		expect(result.targets.get('src/entry.md')).toBe('## Sub\n\nText.\n')
+	})
+
+	test('before an include stays on the first line of the included text only', () => {
+		const result = build({
+			'src/entry.md': '\uFEFF<!-- canon-include: src/r -->\n',
+			'src/r.md': 'Line one.\nLine two.\n',
+		})
+		expect(result.problems).toEqual([])
+		expect(result.targets.get('src/entry.md')).toBe('\uFEFFLine one.\nLine two.\n')
+	})
 })
 
 describe('line endings', () => {

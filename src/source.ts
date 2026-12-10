@@ -144,7 +144,8 @@ function readHeader(source: Source, problems: Problem[]): void {
 
 function readBody(source: Source, problems: Problem[]): void {
 	const { lines, includes } = source
-	const body = lines.join('')
+	// The parser skips a byte-order mark, so its offsets count from after it; so does this text.
+	const body = lines.join('').replace(/^\uFEFF/, '')
 	const problem = (bodyLine: number, message: string) =>
 		problems.push({ file: source.path, line: source.header.length + bodyLine + 1, message })
 

@@ -156,11 +156,19 @@ describe('the command line reads its arguments', () => {
 	})
 
 	test('an option canon does not know prints the usage and fails', () => {
-		expect(canon('check', '--quiet')).toEqual({ code: 1, stdout: usage, stderr: '' })
+		expect(canon('check', '--quiet')).toEqual({
+			code: 1,
+			stdout: usage,
+			stderr: 'canon: unknown option --quiet\n',
+		})
 	})
 
 	test('a second project folder prints the usage and fails', () => {
-		expect(canon('check', 'one', 'two')).toEqual({ code: 1, stdout: usage, stderr: '' })
+		expect(canon('check', 'one', 'two')).toEqual({
+			code: 1,
+			stdout: usage,
+			stderr: 'canon: give one project folder; "two" is a second one\n',
+		})
 	})
 })
 
@@ -408,13 +416,33 @@ describe('symbolic links in sources and schemas', () => {
 		})
 	})
 
-	test('a link to no file fails', () => {
-		const root = linked({ 'shared/rules.md': 'Rule.\n' }, 'agents/gone.md', 'nowhere.md')
+	test.each([
+		['a file name', 'agents/gone.md'],
+		['a name with no extension', 'shared/deadfolder'],
+	])('a link to nothing fails, with %s', (_, path) => {
+		const root = linked({ 'shared/rules.md': 'Rule.\n' }, path, 'nowhere')
 		expect(canon('check', root)).toEqual({
 			code: 1,
 			stdout: '',
-			stderr:
-				'agents/gone.md:1: this symbolic link points to no file; fix it or delete it\ncanon: 1 problem(s)\n',
+			stderr: `${path}:1: this symbolic link points to nothing; fix it or delete it\ncanon: 1 problem(s)\n`,
 		})
+	})
+
+	test('a link to a folder inside the project is followed', () => {
+		const root = linked(
+			{
+				'agents/reviewer.md': '<!-- canon-include: agents/extra/more -->\n',
+				'shared/rules.md': 'Rule.\n',
+				'extra/more.md': 'More.\n',
+			},
+			'agents/extra',
+			'../extra',
+		)
+		expect(canon('tangle', root)).toEqual({
+			code: 0,
+			stdout: 'canon: wrote 1 target(s) and canon.lock.json to dist/\n',
+			stderr: '',
+		})
+		expect(readFileSync(join(root, 'dist/agents/reviewer.md'), 'utf8')).toBe('More.\n')
 	})
 })

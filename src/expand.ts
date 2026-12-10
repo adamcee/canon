@@ -82,7 +82,8 @@ function include(source: Source, at: number, text: string, ctx: Context, stack: 
 
 	// The first line takes the include's place; later lines are indented to match it.
 	const prefix = text.slice(0, text.indexOf('<!--'))
-	const indent = prefix.replace(/\S/g, ' ')
+	// A byte-order mark before the include stays on the first line only. `\s` matches it, so it goes first.
+	const indent = prefix.replace(/^\uFEFF/, '').replace(/\S/g, ' ')
 	const ending = text.endsWith('\n') ? '\n' : ''
 	return body.map((line, i) => {
 		const lead = i === 0 ? prefix : isBlank(line) ? '' : indent
