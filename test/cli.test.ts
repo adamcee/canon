@@ -367,6 +367,8 @@ describe('canon reads only folders and regular files', () => {
 	}
 
 	test.skipIf(process.platform === 'win32').each([
+		['a socket', 'canon.yaml', socket],
+		['a named pipe', 'canon.yaml', pipe],
 		['a socket', 'shared/rules.md', socket],
 		['a socket', 'schemas/skill.json', socket],
 		['a named pipe', 'shared/rules.md', pipe],
@@ -374,6 +376,7 @@ describe('canon reads only folders and regular files', () => {
 	])('%s at %s fails, and canon does not read it', async (kind, path, make) => {
 		const root = project({ 'canon.yaml': config, 'agents/reviewer.md': 'Text.\n', 'schemas/base.json': '{}' })
 		mkdirSync(join(root, 'shared'))
+		rmSync(join(root, path), { force: true })
 		await make(join(root, path))
 		expect(canon('check', root)).toEqual({
 			code: 1,
@@ -498,24 +501,59 @@ describe('symbolic links in sources and schemas', () => {
 		})
 	})
 
-	test('a link to another sources folder reads each file once, under the first path the walk finds', () => {
+	test.each([['[agents, shared]'], ['[shared, agents]']])(
+		'a link to another sources folder is not followed, so each file keeps its id, with sources %s',
+		(order) => {
+			const root = linked(
+				{
+					'agents/reviewer.md': '<!-- canon-include: shared/rules -->\n\n<!-- canon-include: more -->\n',
+					'shared/rules.md': 'Rule.\n',
+					'shared/more.md': '---\ncanon-id: more\n---\nMore.\n',
+				},
+				'agents/shared',
+				'../shared',
+			)
+			writeFileSync(join(root, 'canon.yaml'), config.replace('[agents, shared]', order))
+			expect(canon('tangle', root)).toEqual({
+				code: 0,
+				stdout: 'canon: wrote 1 target(s) and canon.lock.json to dist/\n',
+				stderr: '',
+			})
+			expect(readFileSync(join(root, 'dist/agents/reviewer.md'), 'utf8')).toBe('Rule.\n\nMore.\n')
+			const lock = readFileSync(join(root, 'dist/canon.lock.json'), 'utf8')
+			expect(lock).toContain('"path":"shared/rules.md"')
+			expect(lock).toContain('"path":"shared/more.md"')
+			expect(lock).not.toContain('agents/shared')
+		},
+	)
+
+	test('a link to a file is a source of its own, and the file it links to keeps its id', () => {
 		const root = linked(
-			{
-				'agents/reviewer.md': '<!-- canon-include: rules -->\n',
-				'shared/rules.md': '---\ncanon-id: rules\n---\nRule.\n',
-			},
-			'agents/shared',
-			'../shared',
+			{ 'agents/reviewer.md': '<!-- canon-include: shared/rules -->\n', 'shared/rules.md': 'Rule.\n' },
+			'agents/alias.md',
+			'../shared/rules.md',
 		)
 		expect(canon('tangle', root)).toEqual({
 			code: 0,
-			stdout: 'canon: wrote 1 target(s) and canon.lock.json to dist/\n',
+			stdout: 'canon: wrote 2 target(s) and canon.lock.json to dist/\n',
 			stderr: '',
 		})
 		expect(readFileSync(join(root, 'dist/agents/reviewer.md'), 'utf8')).toBe('Rule.\n')
-		expect(readFileSync(join(root, 'dist/canon.lock.json'), 'utf8')).toContain(
-			'"path":"agents/shared/rules.md"',
+		expect(readFileSync(join(root, 'dist/agents/alias.md'), 'utf8')).toBe('Rule.\n')
+	})
+
+	test('a link to a file with a canon-id fails, as two files have that id', () => {
+		const root = linked(
+			{ 'shared/rules.md': '---\ncanon-id: rules\n---\nRule.\n' },
+			'agents/alias.md',
+			'../shared/rules.md',
 		)
+		expect(canon('check', root)).toEqual({
+			code: 1,
+			stdout: '',
+			stderr:
+				'shared/rules.md:1: agents/alias.md already has the id "rules"; change one\ncanon: 1 problem(s)\n',
+		})
 	})
 
 	test('a link to a folder inside the project is followed', () => {

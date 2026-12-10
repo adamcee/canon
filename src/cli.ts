@@ -92,14 +92,20 @@ function kind(stat: Stats): string {
 /**
  * The files in these folders of the project, and their subfolders, whose names end in `ext`, as paths
  * from the project root. A symbolic link is followed while it stays inside the project. A link out of the
- * project, to nothing, or back to a folder this walk is already in is a problem instead. A file that two
- * paths reach is read once, under the first path the walk finds: the folders in order, and the names in
- * each folder sorted.
+ * project, to nothing, or back to a folder this walk is already in is a problem instead. A link to a
+ * folder inside one of `folders` is not followed, as the walk reads that folder under its own path.
  */
 function filesIn(root: string, folders: string[], ext: string, problems: Problem[]): string[] {
 	const project = realpathSync(root)
 	const found: string[] = []
-	const seen = new Set<string>()
+	// A folder the walk cannot resolve is reported when the walk reaches it.
+	const starts = folders.flatMap((folder) => {
+		try {
+			return [realpathSync(join(root, folder))]
+		} catch {
+			return []
+		}
+	})
 	const problem = (path: string, message: string) => problems.push({ file: path, line: 1, message })
 	// `above` holds the real path of each folder the walk is in, so a link back to one is a loop.
 	const visit = (path: string, above: string[]): void => {
@@ -133,12 +139,15 @@ function filesIn(root: string, folders: string[], ext: string, problems: Problem
 			// Reading a socket fails, and reading a named pipe can wait forever.
 			problem(path, `this is ${kind(stat)}, but canon reads a file here; move or delete it`)
 		} else if (!isFolder) {
-			if (!seen.has(real)) found.push(path)
-			seen.add(real)
+			found.push(path)
 		} else if (above.some((outer) => holds(real, outer))) {
 			problem(path, 'this symbolic link leads back to a folder that holds it, which makes a loop; delete it')
 		} else {
-			for (const name of readdirSync(full).sort()) visit(posix.join(path, name), [...above, real])
+			// Each file keeps the id its own path gives it, whatever links point at its folder.
+			const readElsewhere =
+				!start && lstatSync(full).isSymbolicLink() && starts.some((folder) => holds(folder, real))
+			if (!readElsewhere)
+				for (const name of readdirSync(full)) visit(posix.join(path, name), [...above, real])
 		}
 	}
 	for (const folder of folders) visit(folder, [])
@@ -147,8 +156,14 @@ function filesIn(root: string, folders: string[], ext: string, problems: Problem
 
 function load(root: string): { config?: Config; result?: Result; problems: Problem[] } {
 	const problems: Problem[] = []
-	if (!existsSync(join(root, CONFIG_FILE))) {
+	const configStat = statSync(join(root, CONFIG_FILE), { throwIfNoEntry: false })
+	if (!configStat) {
 		problems.push({ file: CONFIG_FILE, line: 1, message: `no ${CONFIG_FILE} in ${root}; create one` })
+		return { problems }
+	}
+	if (!configStat.isFile()) {
+		const message = `this is ${kind(configStat)}, but canon reads a file here; move or delete it`
+		problems.push({ file: CONFIG_FILE, line: 1, message })
 		return { problems }
 	}
 	const configText = readUtf8(root, CONFIG_FILE, problems)
@@ -389,9 +404,9 @@ function write(root: string, config: Config, result: Result): number {
 	const paths = [...result.targets.keys(), LOCK_FILE]
 	const link = paths.map((path) => firstLink(root, rel(path))).find(Boolean)
 	if (link) {
-		const kind = paths.map(rel).includes(link) ? 'file' : 'folder'
+		const entry = paths.map(rel).includes(link) ? 'file' : 'folder'
 		console.error(
-			`${link}:1: this is a symbolic link, and canon does not write through links; replace it with a real ${kind}`,
+			`${link}:1: this is a symbolic link, and canon does not write through links; replace it with a real ${entry}`,
 		)
 		return 1
 	}
@@ -497,11 +512,11 @@ function main(): number {
 	const states = status(result.lock, onDisk(join(root, config.out), result.lock), old ?? [])
 	const show = (state: string, path: string) => console.log(`${state.padEnd(15)} ${path}`)
 	for (const [path, state] of states) show(state, path)
+	const lock = old === undefined ? 'missing' : sameLock(old, result.lock) ? 'current' : 'out of date'
+	if (lock !== 'current') show(lock, LOCK_FILE)
 	for (const [path, state] of states) {
 		if (state === 'edited') console.error(editedNote(posix.join(config.out, path)))
 	}
-	const lock = old === undefined ? 'missing' : sameLock(old, result.lock) ? 'current' : 'out of date'
-	if (lock !== 'current') show(lock, LOCK_FILE)
 	const settled = notes.length === 0 && lock === 'current'
 	return settled && [...states.values()].every((state) => state === 'current') ? 0 : 1
 }

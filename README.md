@@ -82,13 +82,16 @@ or CR line endings is converted, so a target never mixes them. The lock always h
 **Symbolic links.** A link in a `sources` folder or in `schemas` is followed while it stays inside the
 project. A link to a file or folder outside the project, a link back to a folder that holds it, and a link
 to nothing each fail the check. The check then stops, because the files that use them would report
-problems that are not real. When two paths reach the same file, such as a link to another `sources`
-folder, `canon` reads it once, under the first path it finds: it walks the `sources` folders in the order
-`canon.yaml` lists them, and the names in each folder in sorted order.
+problems that are not real.
 
-**Folders and files only.** Each `sources` entry and `schemas` must be a folder, and `canon` reads only
-regular files. A file where a folder belongs, and a socket, named pipe or device named like a source or a
-schema, each fail the check.
+- **A link to a folder inside a `sources` folder is not followed.** `canon` reads that folder under its
+  own path, so each file in it keeps the id its path gives it.
+- **A link to a file is a source of its own,** under the link's path. A target can be a link to a shared
+  file. When the file has a `canon-id`, the link and the file both have that id, and the check fails.
+
+**Folders and files only.** `canon.yaml` must be a file, each `sources` entry and `schemas` must be a
+folder, and `canon` reads only regular files. A file where a folder belongs, and a socket, named pipe or
+device named like a source or a schema, each fail the check.
 
 ## Includes
 
