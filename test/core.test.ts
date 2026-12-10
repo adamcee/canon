@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
-import { type Config, lockText, status, tangle } from '../src/tangle.ts'
+import { lockText } from '../src/lock.ts'
+import { type Config, tangle } from '../src/tangle.ts'
 
 const config: Config = { sources: ['src'], targets: ['src/entry*.md'], out: 'dist' }
 const build = (files: Record<string, string>) => tangle(config, new Map(Object.entries(files)))
@@ -212,29 +213,6 @@ describe('an include can name a section by its heading', () => {
 				'src/rules.md': '---\ncanon-id: rules\n---\n## Tone\n\nBe plain.\n\n## Tone\n\nBe kind.\n',
 			}),
 		).toEqual(['src/entry.md:1: "rules" has the heading "Tone" more than once, on lines 4 and 8; rename one'])
-	})
-})
-
-test('status tells current, stale, edited and missing apart', () => {
-	const before = build({
-		'src/entry.md': '<!-- canon-include: src/rules -->\n',
-		'src/entry2.md': 'Two.\n',
-		'src/entry3.md': 'Three.\n',
-		'src/rules.md': 'Old.\n',
-	})
-	const after = build({
-		'src/entry.md': '<!-- canon-include: src/rules -->\n',
-		'src/entry2.md': 'Two.\n',
-		'src/entry3.md': 'Three.\n',
-		'src/entry4.md': 'Four.\n',
-		'src/rules.md': 'New.\n',
-	})
-	const written = new Map([...before.targets, ['src/entry3.md', 'Edited by hand.\n']])
-	expect(Object.fromEntries(status(after, written, lockText(before.lock)))).toEqual({
-		'src/entry.md': 'stale',
-		'src/entry2.md': 'current',
-		'src/entry3.md': 'edited',
-		'src/entry4.md': 'missing',
 	})
 })
 
