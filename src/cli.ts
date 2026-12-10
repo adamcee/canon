@@ -360,6 +360,13 @@ function onDisk(out: string, lock: LockTarget[]): Map<string, Uint8Array> {
 	return files
 }
 
+/**
+ * What to do about a target that matches neither its build nor the lock. A crash between renames or a
+ * deleted lock can cause this too, so the message also offers deleting a file that holds nothing to keep.
+ */
+const editedNote = (target: string) =>
+	`${target}: edited since the last tangle; move your change into its source, or delete this file if it holds nothing to keep, then run canon tangle`
+
 /** Prints the problems that stopped a tangle, and says that nothing was written. */
 function stop(lines: string[]): number {
 	for (const line of lines) console.error(line)
@@ -407,12 +414,7 @@ function write(root: string, config: Config, result: Result): number {
 		const states = status(result.lock, onDisk(out, result.lock), old ?? [])
 		const edited = [...states].filter(([, state]) => state === 'edited')
 		if (edited.length > 0) {
-			return stop(
-				edited.map(
-					([path]) =>
-						`${rel(path)}: this target was edited by hand; move the change into its source ${path}, or delete this file, then run canon tangle again`,
-				),
-			)
+			return stop(edited.map(([path]) => editedNote(rel(path))))
 		}
 		const folders = paths.filter((path) =>
 			lstatSync(join(out, path), { throwIfNoEntry: false })?.isDirectory(),
@@ -495,6 +497,9 @@ function main(): number {
 	const states = status(result.lock, onDisk(join(root, config.out), result.lock), old ?? [])
 	const show = (state: string, path: string) => console.log(`${state.padEnd(15)} ${path}`)
 	for (const [path, state] of states) show(state, path)
+	for (const [path, state] of states) {
+		if (state === 'edited') console.error(editedNote(posix.join(config.out, path)))
+	}
 	const lock = old === undefined ? 'missing' : sameLock(old, result.lock) ? 'current' : 'out of date'
 	if (lock !== 'current') show(lock, LOCK_FILE)
 	const settled = notes.length === 0 && lock === 'current'

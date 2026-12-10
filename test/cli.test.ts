@@ -109,7 +109,8 @@ test('status reports a target edited into bytes that are not UTF-8 as edited', (
 	expect(canon('status', root)).toEqual({
 		code: 1,
 		stdout: 'edited          agents/reviewer.md\n',
-		stderr: '',
+		stderr:
+			'dist/agents/reviewer.md: edited since the last tangle; move your change into its source, or delete this file if it holds nothing to keep, then run canon tangle\n',
 	})
 })
 

@@ -82,7 +82,13 @@ or CR line endings is converted, so a target never mixes them. The lock always h
 **Symbolic links.** A link in a `sources` folder or in `schemas` is followed while it stays inside the
 project. A link to a file or folder outside the project, a link back to a folder that holds it, and a link
 to nothing each fail the check. The check then stops, because the files that use them would report
-problems that are not real.
+problems that are not real. When two paths reach the same file, such as a link to another `sources`
+folder, `canon` reads it once, under the first path it finds: it walks the `sources` folders in the order
+`canon.yaml` lists them, and the names in each folder in sorted order.
+
+**Folders and files only.** Each `sources` entry and `schemas` must be a folder, and `canon` reads only
+regular files. A file where a folder belongs, and a socket, named pipe or device named like a source or a
+schema, each fail the check.
 
 ## Includes
 
@@ -233,12 +239,18 @@ agents/reviewer.md:5: no file has the id "ground-rule"; did you mean "ground-rul
 |---|---|
 | `current` | The file is the same as the build. |
 | `stale` | The file is as the last `tangle` wrote it, but its sources have changed since. Run `canon tangle`. |
-| `edited` | Someone changed the file by hand. Move the change into its source, or delete the file. |
+| `edited` | The file changed since the last `tangle`. Move your change into its source, or delete the file if it holds nothing to keep. |
 | `missing` | There is no file. |
 | `no longer built` | The lock lists the target, but no source builds it now. |
 
 The lock is `out of date` when its data differs from the lock the build would write, and `missing` when
-there is none. `status` exits with 0 only when every target is current and the lock is up to date.
+there is none. For each `edited` target, `status` also prints what to do, as `tangle` does:
+
+```
+dist/a.md: edited since the last tangle; move your change into its source, or delete this file if it holds nothing to keep, then run canon tangle
+```
+
+`status` exits with 0 only when every target is current and the lock is up to date.
 
 ## The lock
 
