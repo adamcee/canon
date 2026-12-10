@@ -1,6 +1,6 @@
 // tangle's safe writes: the lock it trusts, staging, the run lock and hand-edited targets.
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { describe, expect, onTestFinished, test } from 'vitest'
 import { allCurrent, at, built, files, LOCK, leftovers, RUN_LOCK, readLock, row, WROTE } from './fixture.ts'
@@ -61,6 +61,35 @@ describe('a broken lock stops status and tangle on the right line, and nothing i
 	})
 })
 
+describe('a folder where the lock should be stops status and tangle, and nothing is written', () => {
+	const folder = `${LOCK}: this is a folder, but canon writes a file here; move or delete it\n`
+	const lockFolder = () => {
+		const root = built()
+		rmSync(at(root, LOCK))
+		mkdirSync(at(root, LOCK))
+		writeFileSync(at(root, `${LOCK}/keep.md`), 'Keep.\n')
+		return root
+	}
+
+	test('status', () => {
+		const root = lockFolder()
+		const before = snapshot(root)
+		expect(canon('status', root)).toEqual({ code: 1, stdout: '', stderr: folder })
+		expect(snapshot(root)).toEqual(before)
+	})
+
+	test('tangle', () => {
+		const root = lockFolder()
+		const before = snapshot(root)
+		expect(canon('tangle', root)).toEqual({
+			code: 1,
+			stdout: '',
+			stderr: `${folder}canon: 1 problem(s); nothing written\n`,
+		})
+		expect(snapshot(root)).toEqual(before)
+	})
+})
+
 describe('when staging fails, every target and the lock stay as they were', () => {
 	test('a folder where a target file should be', () => {
 		const root = built()
@@ -79,17 +108,23 @@ describe('when staging fails, every target and the lock stay as they were', () =
 	})
 
 	// Permissions do not stop the root user, so this case cannot fail for it.
-	test.skipIf(process.getuid?.() === 0)('a read-only output folder', () => {
-		const root = built()
-		writeFileSync(at(root, 'shared/rules.md'), 'New rule.\n')
-		chmodSync(at(root, 'dist/agents'), 0o555)
-		onTestFinished(() => chmodSync(at(root, 'dist/agents'), 0o755))
+	test.skipIf(process.getuid?.() === 0)('a read-only output folder, staged after another file', () => {
+		// agents/a.md is staged first, so its temporary file must be deleted when more/b.md fails.
+		const root = project({
+			'canon.yaml': 'canon: 1\nsources: [agents, more]\ntargets: ["agents/*.md", "more/*.md"]\nout: dist\n',
+			'agents/a.md': 'A.\n',
+			'more/b.md': 'B.\n',
+		})
+		expect(canon('tangle', root).code).toBe(0)
+		writeFileSync(at(root, 'agents/a.md'), 'New A.\n')
+		chmodSync(at(root, 'dist/more'), 0o555)
+		onTestFinished(() => chmodSync(at(root, 'dist/more'), 0o755))
 		const before = snapshot(root)
 		expect(canon('tangle', root)).toEqual({
 			code: 1,
 			stdout: '',
 			stderr:
-				'dist/agents/current.md: canon has no permission to write in dist/agents; make it writable and run canon tangle again\ncanon: 1 problem(s); nothing written\n',
+				'dist/more/b.md: canon has no permission to write in dist/more; make it writable and run canon tangle again\ncanon: 1 problem(s); nothing written\n',
 		})
 		expect(snapshot(root)).toEqual(before)
 	})
@@ -223,6 +258,26 @@ describe('the run lock', () => {
 		expect(existsSync(at(root, RUN_LOCK))).toBe(false)
 		expect(canon('status', root)).toEqual({ code: 0, stdout: allCurrent.join(''), stderr: '' })
 	})
+
+	// A named pipe as the old lock holds the run inside its run lock until the test writes to the pipe.
+	test.skipIf(process.platform === 'win32')(
+		'a run lock that another run has taken since is left alone',
+		async () => {
+			const root = built()
+			const exact = readLock(root)
+			rmSync(at(root, LOCK))
+			spawnSync('mkfifo', [at(root, LOCK)])
+			const run = start(['tangle', root])
+			while (!existsSync(at(root, RUN_LOCK))) await new Promise((resolve) => setTimeout(resolve, 10))
+			// As if someone deleted the lock by hand and another run took it.
+			const other = `${JSON.stringify({ pid: process.pid, host: hostname(), started: 'another run' })}\n`
+			rmSync(at(root, RUN_LOCK))
+			writeFileSync(at(root, RUN_LOCK), other)
+			writeFileSync(at(root, LOCK), exact)
+			expect(await run).toEqual({ code: 0, stdout: WROTE, stderr: '' })
+			expect(readFileSync(at(root, RUN_LOCK), 'utf8')).toBe(other)
+		},
+	)
 
 	test('the lock is gone after a success and after a failure', () => {
 		const root = built()

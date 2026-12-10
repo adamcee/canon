@@ -214,16 +214,15 @@ function blocked(rel: string, holder: Holder | 'unreadable'): string | undefined
 }
 
 /**
- * Takes the run lock, waiting while a tangle on this host holds it. Gives a message when it cannot.
- * `wait` is how long to wait, in seconds.
+ * Takes the run lock, writing `mine` into it, and waits while a tangle on this host holds it. Gives a
+ * message when it cannot. `wait` is how long to wait, in seconds.
  */
-function takeRunLock(path: string, rel: string, wait: number): string | undefined {
+function takeRunLock(path: string, rel: string, wait: number, mine: string): string | undefined {
 	const start = Date.now()
-	const me: Holder = { pid: process.pid, host: hostname(), started: new Date().toISOString() }
 	let told = false
 	for (;;) {
 		try {
-			writeFileSync(path, `${JSON.stringify(me)}\n`, { flag: 'wx' })
+			writeFileSync(path, mine, { flag: 'wx' })
 			return undefined
 		} catch (error) {
 			if (errorCode(error) !== 'EEXIST') return `${rel}: ${cannotWrite(error, posix.dirname(rel))}`
@@ -276,11 +275,26 @@ function runNotes(root: string, out: string): string[] {
 	return notes
 }
 
-/** The lock in the output folder: its targets, the problem that stops canon trusting it, or undefined when there is none. */
-function oldLock(root: string, out: string): LockTarget[] | Problem | undefined {
+/**
+ * The lock in the output folder: its targets, the message that stops canon trusting it, or undefined
+ * when there is none.
+ */
+function oldLock(root: string, out: string): LockTarget[] | string | undefined {
 	const rel = posix.join(out, LOCK_FILE)
-	if (!existsSync(join(root, rel))) return undefined
-	return readLock(readFileSync(join(root, rel), 'utf8'), rel)
+	const stat = statSync(join(root, rel), { throwIfNoEntry: false })
+	if (!stat) return undefined
+	if (stat.isDirectory()) return `${rel}: this is a folder, but canon writes a file here; move or delete it`
+	const lock = readLock(readFileSync(join(root, rel), 'utf8'), rel)
+	return Array.isArray(lock) ? lock : say(lock)
+}
+
+/** Deletes the run lock, unless it no longer holds what this run wrote: then another run has taken it. */
+function releaseRunLock(path: string, mine: string): void {
+	try {
+		if (readFileSync(path, 'utf8') === mine) rmSync(path)
+	} catch (error) {
+		if (errorCode(error) !== 'ENOENT') throw error
+	}
 }
 
 /**
@@ -332,14 +346,15 @@ function write(root: string, config: Config, result: Result): number {
 		return stop([`${config.out}: ${cannotWrite(error, posix.dirname(config.out))}`])
 	}
 	const runLock = join(out, RUN_LOCK)
-	const blocker = takeRunLock(runLock, rel(RUN_LOCK), wait)
+	const mine = `${JSON.stringify({ pid: process.pid, host: hostname(), started: new Date().toISOString() })}\n`
+	const blocker = takeRunLock(runLock, rel(RUN_LOCK), wait, mine)
 	if (blocker) return stop([blocker])
 	try {
 		// Every run that writes holds the run lock first, so no other run is using these.
 		for (const path of leftovers(root, config.out)) rmSync(join(root, path))
 
 		const old = oldLock(root, config.out)
-		if (old && !Array.isArray(old)) return stop([say(old)])
+		if (typeof old === 'string') return stop([old])
 		const states = status(result.lock, onDisk(out, result.lock), old ?? [])
 		const edited = [...states].filter(([, state]) => state === 'edited')
 		if (edited.length > 0) {
@@ -388,7 +403,7 @@ function write(root: string, config: Config, result: Result): number {
 		console.log(`canon: wrote ${result.targets.size} target(s) and ${LOCK_FILE} to ${config.out}/`)
 		return 0
 	} finally {
-		rmSync(runLock, { force: true })
+		releaseRunLock(runLock, mine)
 	}
 }
 
@@ -415,8 +430,8 @@ function main(): number {
 	}
 
 	const old = oldLock(root, config.out)
-	if (old && !Array.isArray(old)) {
-		console.error(say(old))
+	if (typeof old === 'string') {
+		console.error(old)
 		return 1
 	}
 	const states = status(result.lock, onDisk(join(root, config.out), result.lock), old ?? [])
