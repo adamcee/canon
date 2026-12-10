@@ -375,6 +375,20 @@ describe('symbolic links in sources and schemas', () => {
 		})
 	})
 
+	test('a sources folder under a folder that links out of the project fails, at that link', () => {
+		const outside = tempFolder('canon-outside-')
+		mkdirSync(join(outside, 'rules'))
+		writeFileSync(join(outside, 'rules/secret.md'), 'Secret.\n')
+		const root = linked({}, 'vendor', outside)
+		writeFileSync(join(root, 'canon.yaml'), config.replace('[agents, shared]', '[agents, vendor/rules]'))
+		expect(canon('check', root)).toEqual({
+			code: 1,
+			stdout: '',
+			stderr:
+				'vendor:1: this links to a folder outside the project; copy the folder in\ncanon: 1 problem(s)\n',
+		})
+	})
+
 	test('a link back to a folder that holds it fails, and canon does not follow it', () => {
 		const root = linked({ 'shared/rules.md': 'Rule.\n' }, 'agents/up', '..')
 		expect(canon('check', root)).toEqual({

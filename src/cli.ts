@@ -92,7 +92,6 @@ function filesIn(root: string, folder: string, ext: string, problems: Problem[])
 	// `above` holds the real path of each folder the walk is in, so a link back to one is a loop.
 	const visit = (path: string, above: string[]): void => {
 		const full = join(root, path)
-		const link = lstatSync(full).isSymbolicLink()
 		let real: string
 		try {
 			real = realpathSync(full)
@@ -104,10 +103,12 @@ function filesIn(root: string, folder: string, ext: string, problems: Problem[])
 		}
 		const isFolder = statSync(full).isDirectory()
 		if (!isFolder && !path.endsWith(ext)) return
-		if (link && !holds(project, real)) {
+		if (!holds(project, real)) {
+			// Inside the walk, the entry itself is the link. The folder the walk starts in can sit under a linked folder.
+			const at = (above.length === 0 && firstLink(root, path)) || path
 			problem(
-				path,
-				isFolder
+				at,
+				isFolder || at !== path
 					? 'this links to a folder outside the project; copy the folder in'
 					: 'this links to a file outside the project; copy the file in',
 			)
