@@ -94,8 +94,8 @@ export function tangle(
 		if (clash) {
 			problems.push({
 				file: path,
-				line: 1,
-				message: `${clash.path} already has the id "${source.id}"; change one`,
+				line: source.idLine,
+				message: `${clash.path} already has the id "${source.id}"; change one, or delete the link if one file links to the other`,
 			})
 		} else {
 			sources.set(source.id, source)

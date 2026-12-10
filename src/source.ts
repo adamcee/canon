@@ -31,6 +31,8 @@ export interface Include {
 export interface Source {
 	path: string
 	id: string
+	/** The 1-based line of the `canon-id` key, or 1 when the id is the path. */
+	idLine: number
 	/** The file's text as read, for its hash. */
 	text: string
 	/** Header lines as written, `---` lines included. Empty when the file has no header. */
@@ -69,6 +71,7 @@ export function parseSource(path: string, text: string, problems: Problem[]): So
 	const source: Source = {
 		path,
 		id: path.replace(/\.md$/, ''),
+		idLine: 1,
 		text,
 		header,
 		lines: all.slice(header.length),
@@ -127,6 +130,7 @@ function readHeader(source: Source, problems: Problem[]): void {
 			problem(lineOf(key), `unknown header key "${key}"; the canon keys are canon-id and canon-type`)
 		} else if (typeof value === 'string' && ID.test(value)) {
 			source.id = value
+			source.idLine = lineOf(key)
 		} else if (typeof value === 'number' || typeof value === 'boolean') {
 			// YAML reads `42` or `true` as a value that is not text; quotes keep it as written.
 			// The hint quotes the value's own text, without a comment after it, when that makes a good id.

@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { describe, expect, onTestFinished, test } from 'vitest'
 import { canon, project, tempFolder } from './helpers.ts'
 
@@ -365,15 +365,20 @@ describe('canon reads only folders and regular files', () => {
 	const pipe = async (path: string) => {
 		expect(spawnSync('mkfifo', [path]).status).toBe(0)
 	}
+	const folder = async (path: string) => mkdirSync(path)
+	const selfLink = async (path: string) => symlinkSync(basename(path), path)
+	const notFile = (kind: string) => `this is ${kind}, but canon reads a file here; move or delete it`
 
 	test.skipIf(process.platform === 'win32').each([
-		['a socket', 'canon.yaml', socket],
-		['a named pipe', 'canon.yaml', pipe],
-		['a socket', 'shared/rules.md', socket],
-		['a socket', 'schemas/skill.json', socket],
-		['a named pipe', 'shared/rules.md', pipe],
-		['a named pipe', 'schemas/skill.json', pipe],
-	])('%s at %s fails, and canon does not read it', async (kind, path, make) => {
+		['a socket', 'canon.yaml', socket, notFile('a socket')],
+		['a named pipe', 'canon.yaml', pipe, notFile('a named pipe')],
+		['a folder', 'canon.yaml', folder, notFile('a folder')],
+		['a link to itself', 'canon.yaml', selfLink, 'this symbolic link leads back to itself; delete it'],
+		['a socket', 'shared/rules.md', socket, notFile('a socket')],
+		['a socket', 'schemas/skill.json', socket, notFile('a socket')],
+		['a named pipe', 'shared/rules.md', pipe, notFile('a named pipe')],
+		['a named pipe', 'schemas/skill.json', pipe, notFile('a named pipe')],
+	])('%s at %s fails, and canon does not read it', async (_, path, make, message) => {
 		const root = project({ 'canon.yaml': config, 'agents/reviewer.md': 'Text.\n', 'schemas/base.json': '{}' })
 		mkdirSync(join(root, 'shared'))
 		rmSync(join(root, path), { force: true })
@@ -381,7 +386,7 @@ describe('canon reads only folders and regular files', () => {
 		expect(canon('check', root)).toEqual({
 			code: 1,
 			stdout: '',
-			stderr: `${path}:1: this is ${kind}, but canon reads a file here; move or delete it\ncanon: 1 problem(s)\n`,
+			stderr: `${path}:1: ${message}\ncanon: 1 problem(s)\n`,
 		})
 	})
 })
@@ -471,6 +476,16 @@ describe('symbolic links in sources and schemas', () => {
 		})
 	})
 
+	test('a link back to a folder that holds it fails, even inside a sources folder', () => {
+		const root = linked({ 'shared/rules.md': 'Rule.\n' }, 'agents/self', '.')
+		expect(canon('check', root)).toEqual({
+			code: 1,
+			stdout: '',
+			stderr:
+				'agents/self:1: this symbolic link leads back to a folder that holds it, which makes a loop; delete it\ncanon: 1 problem(s)\n',
+		})
+	})
+
 	test('a link to itself fails', () => {
 		const root = linked({ 'shared/rules.md': 'Rule.\n' }, 'agents/self.md', 'self.md')
 		expect(canon('check', root)).toEqual({
@@ -552,7 +567,7 @@ describe('symbolic links in sources and schemas', () => {
 			code: 1,
 			stdout: '',
 			stderr:
-				'shared/rules.md:1: agents/alias.md already has the id "rules"; change one\ncanon: 1 problem(s)\n',
+				'shared/rules.md:2: agents/alias.md already has the id "rules"; change one, or delete the link if one file links to the other\ncanon: 1 problem(s)\n',
 		})
 	})
 

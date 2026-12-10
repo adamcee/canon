@@ -85,7 +85,8 @@ to nothing each fail the check. The check then stops, because the files that use
 problems that are not real.
 
 - **A link to a folder inside a `sources` folder is not followed.** `canon` reads that folder under its
-  own path, so each file in it keeps the id its path gives it.
+  own path, so each file in it keeps the id its path gives it. A file reached only through such a link is
+  built under its own path: a `targets` pattern matches that path, not a path through the link.
 - **A link to a file is a source of its own,** under the link's path. A target can be a link to a shared
   file. When the file has a `canon-id`, the link and the file both have that id, and the check fails.
 

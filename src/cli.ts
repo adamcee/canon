@@ -156,7 +156,18 @@ function filesIn(root: string, folders: string[], ext: string, problems: Problem
 
 function load(root: string): { config?: Config; result?: Result; problems: Problem[] } {
 	const problems: Problem[] = []
-	const configStat = statSync(join(root, CONFIG_FILE), { throwIfNoEntry: false })
+	let configStat: Stats | undefined
+	try {
+		configStat = statSync(join(root, CONFIG_FILE), { throwIfNoEntry: false })
+	} catch (error) {
+		if (errorCode(error) !== 'ELOOP') throw error
+		problems.push({
+			file: CONFIG_FILE,
+			line: 1,
+			message: 'this symbolic link leads back to itself; delete it',
+		})
+		return { problems }
+	}
 	if (!configStat) {
 		problems.push({ file: CONFIG_FILE, line: 1, message: `no ${CONFIG_FILE} in ${root}; create one` })
 		return { problems }
