@@ -1,7 +1,7 @@
 // status and the lock it compares, run end to end on real projects.
 import { rmSync, writeFileSync } from 'node:fs'
 import { describe, expect, test } from 'vitest'
-import { allCurrent, at, built, LOCK, readLock, row, WROTE } from './fixture.ts'
+import { allCurrent, at, built, EDITED, LOCK, readLock, row, WROTE } from './fixture.ts'
 import { canon } from './helpers.ts'
 
 describe('status gives each target its state', () => {
@@ -30,7 +30,7 @@ describe('status gives each target its state', () => {
 		expect(canon('status', root)).toEqual({
 			code: 1,
 			stdout: [allCurrent[0], row('edited', 'agents/edited.md'), ...allCurrent.slice(2)].join(''),
-			stderr: '',
+			stderr: `${EDITED}\n`,
 		})
 	})
 
@@ -77,7 +77,7 @@ describe('status gives each target its state', () => {
 				row('no longer built', 'agents/gone.md'),
 				row('out of date', 'canon.lock.json'),
 			].join(''),
-			stderr: '',
+			stderr: `${EDITED}\n`,
 		})
 	})
 

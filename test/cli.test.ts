@@ -1,6 +1,8 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { describe, expect, test } from 'vitest'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { basename, join } from 'node:path'
+import { describe, expect, onTestFinished, test } from 'vitest'
 import { canon, project, tempFolder } from './helpers.ts'
 
 const config = 'canon: 1\nsources: [agents, shared]\ntargets: ["agents/*.md"]\nout: dist\n'
@@ -82,6 +84,20 @@ test('a file that is not valid UTF-8 fails the check, and the message names it',
 	expect(existsSync(join(root, 'dist'))).toBe(false)
 })
 
+test('a file with CR line endings that is not valid UTF-8 fails at the right line', () => {
+	const root = project({
+		'canon.yaml': config,
+		'agents/reviewer.md': 'Text.\n',
+		'shared/latin.md': Buffer.from('Line one.\r\r\nCaf\xe9\r', 'latin1'),
+	})
+	expect(canon('check', root)).toEqual({
+		code: 1,
+		stdout: '',
+		stderr:
+			'shared/latin.md:3: this file is not valid UTF-8; canon reads UTF-8 only, so convert the file to UTF-8\ncanon: 1 problem(s)\n',
+	})
+})
+
 test('status reports a target edited into bytes that are not UTF-8 as edited', () => {
 	const root = project({
 		'canon.yaml': config,
@@ -93,7 +109,8 @@ test('status reports a target edited into bytes that are not UTF-8 as edited', (
 	expect(canon('status', root)).toEqual({
 		code: 1,
 		stdout: 'edited          agents/reviewer.md\n',
-		stderr: '',
+		stderr:
+			'dist/agents/reviewer.md: edited since the last tangle; move your change into its source, or delete this file if it holds nothing to keep, then run canon tangle\n',
 	})
 })
 
@@ -322,6 +339,58 @@ describe('line endings', () => {
 	})
 })
 
+describe('canon reads only folders and regular files', () => {
+	const typed = { 'shared/rules.md': 'Rule.\n', 'agents/reviewer.md': '---\ncanon-type: skill\n---\nText.\n' }
+
+	test.each([
+		['a schemas file', 'schemas'],
+		['a sources entry', 'shared'],
+	])('%s that is not a folder fails, with no second message from the typed file', (_, path) => {
+		const root = project({ 'canon.yaml': config, ...typed })
+		rmSync(join(root, path), { recursive: true, force: true })
+		writeFileSync(join(root, path), '{}')
+		expect(canon('check', root)).toEqual({
+			code: 1,
+			stdout: '',
+			stderr: `${path}:1: this is a file, but canon reads a folder here; move or delete it\ncanon: 1 problem(s)\n`,
+		})
+	})
+
+	/** Makes a socket at `path`, open until the test ends. */
+	const socket = async (path: string) => {
+		const server = createServer()
+		await new Promise<void>((resolve) => server.listen(path, resolve))
+		onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())))
+	}
+	const pipe = async (path: string) => {
+		expect(spawnSync('mkfifo', [path]).status).toBe(0)
+	}
+	const folder = async (path: string) => mkdirSync(path)
+	const selfLink = async (path: string) => symlinkSync(basename(path), path)
+	const notFile = (kind: string) => `this is ${kind}, but canon reads a file here; move or delete it`
+
+	test.skipIf(process.platform === 'win32').each([
+		['a socket', 'canon.yaml', socket, notFile('a socket')],
+		['a named pipe', 'canon.yaml', pipe, notFile('a named pipe')],
+		['a folder', 'canon.yaml', folder, notFile('a folder')],
+		['a link to itself', 'canon.yaml', selfLink, 'this symbolic link leads back to itself; delete it'],
+		['a socket', 'shared/rules.md', socket, notFile('a socket')],
+		['a socket', 'schemas/skill.json', socket, notFile('a socket')],
+		['a named pipe', 'shared/rules.md', pipe, notFile('a named pipe')],
+		['a named pipe', 'schemas/skill.json', pipe, notFile('a named pipe')],
+	])('%s at %s fails, and canon does not read it', async (_, path, make, message) => {
+		const root = project({ 'canon.yaml': config, 'agents/reviewer.md': 'Text.\n', 'schemas/base.json': '{}' })
+		mkdirSync(join(root, 'shared'))
+		rmSync(join(root, path), { force: true })
+		await make(join(root, path))
+		expect(canon('check', root)).toEqual({
+			code: 1,
+			stdout: '',
+			stderr: `${path}:1: ${message}\ncanon: 1 problem(s)\n`,
+		})
+	})
+})
+
 describe('symbolic links in sources and schemas', () => {
 	/** A project with a link at `path` that points to `to`. */
 	const linked = (files: Record<string, string>, path: string, to: string) => {
@@ -407,6 +476,16 @@ describe('symbolic links in sources and schemas', () => {
 		})
 	})
 
+	test('a link back to a folder that holds it fails, even inside a sources folder', () => {
+		const root = linked({ 'shared/rules.md': 'Rule.\n' }, 'agents/self', '.')
+		expect(canon('check', root)).toEqual({
+			code: 1,
+			stdout: '',
+			stderr:
+				'agents/self:1: this symbolic link leads back to a folder that holds it, which makes a loop; delete it\ncanon: 1 problem(s)\n',
+		})
+	})
+
 	test('a link to itself fails', () => {
 		const root = linked({ 'shared/rules.md': 'Rule.\n' }, 'agents/self.md', 'self.md')
 		expect(canon('check', root)).toEqual({
@@ -434,6 +513,61 @@ describe('symbolic links in sources and schemas', () => {
 			code: 1,
 			stdout: '',
 			stderr: 'schemas:1: this symbolic link points to nothing; fix it or delete it\ncanon: 1 problem(s)\n',
+		})
+	})
+
+	test.each([['[agents, shared]'], ['[shared, agents]']])(
+		'a link to another sources folder is not followed, so each file keeps its id, with sources %s',
+		(order) => {
+			const root = linked(
+				{
+					'agents/reviewer.md': '<!-- canon-include: shared/rules -->\n\n<!-- canon-include: more -->\n',
+					'shared/rules.md': 'Rule.\n',
+					'shared/more.md': '---\ncanon-id: more\n---\nMore.\n',
+				},
+				'agents/shared',
+				'../shared',
+			)
+			writeFileSync(join(root, 'canon.yaml'), config.replace('[agents, shared]', order))
+			expect(canon('tangle', root)).toEqual({
+				code: 0,
+				stdout: 'canon: wrote 1 target(s) and canon.lock.json to dist/\n',
+				stderr: '',
+			})
+			expect(readFileSync(join(root, 'dist/agents/reviewer.md'), 'utf8')).toBe('Rule.\n\nMore.\n')
+			const lock = readFileSync(join(root, 'dist/canon.lock.json'), 'utf8')
+			expect(lock).toContain('"path":"shared/rules.md"')
+			expect(lock).toContain('"path":"shared/more.md"')
+			expect(lock).not.toContain('agents/shared')
+		},
+	)
+
+	test('a link to a file is a source of its own, and the file it links to keeps its id', () => {
+		const root = linked(
+			{ 'agents/reviewer.md': '<!-- canon-include: shared/rules -->\n', 'shared/rules.md': 'Rule.\n' },
+			'agents/alias.md',
+			'../shared/rules.md',
+		)
+		expect(canon('tangle', root)).toEqual({
+			code: 0,
+			stdout: 'canon: wrote 2 target(s) and canon.lock.json to dist/\n',
+			stderr: '',
+		})
+		expect(readFileSync(join(root, 'dist/agents/reviewer.md'), 'utf8')).toBe('Rule.\n')
+		expect(readFileSync(join(root, 'dist/agents/alias.md'), 'utf8')).toBe('Rule.\n')
+	})
+
+	test('a link to a file with a canon-id fails, as two files have that id', () => {
+		const root = linked(
+			{ 'shared/rules.md': '---\ncanon-id: rules\n---\nRule.\n' },
+			'agents/alias.md',
+			'../shared/rules.md',
+		)
+		expect(canon('check', root)).toEqual({
+			code: 1,
+			stdout: '',
+			stderr:
+				'shared/rules.md:2: agents/alias.md already has the id "rules"; change one, or delete the link if one file links to the other\ncanon: 1 problem(s)\n',
 		})
 	})
 

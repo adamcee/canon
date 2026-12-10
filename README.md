@@ -84,6 +84,16 @@ project. A link to a file or folder outside the project, a link back to a folder
 to nothing each fail the check. The check then stops, because the files that use them would report
 problems that are not real.
 
+- **A link to a folder inside a `sources` folder is not followed.** `canon` reads that folder under its
+  own path, so each file in it keeps the id its path gives it. A file reached only through such a link is
+  built under its own path: a `targets` pattern matches that path, not a path through the link.
+- **A link to a file is a source of its own,** under the link's path. A target can be a link to a shared
+  file. When the file has a `canon-id`, the link and the file both have that id, and the check fails.
+
+**Folders and files only.** `canon.yaml` must be a file, each `sources` entry and `schemas` must be a
+folder, and `canon` reads only regular files. A file where a folder belongs, and a socket, named pipe or
+device named like a source or a schema, each fail the check.
+
 ## Includes
 
 To include text, write an **include**: an HTML comment that names a file's id after `canon-include:`.
@@ -233,12 +243,18 @@ agents/reviewer.md:5: no file has the id "ground-rule"; did you mean "ground-rul
 |---|---|
 | `current` | The file is the same as the build. |
 | `stale` | The file is as the last `tangle` wrote it, but its sources have changed since. Run `canon tangle`. |
-| `edited` | Someone changed the file by hand. Move the change into its source, or delete the file. |
+| `edited` | The file changed since the last `tangle`. Move your change into its source, or delete the file if it holds nothing to keep. |
 | `missing` | There is no file. |
 | `no longer built` | The lock lists the target, but no source builds it now. |
 
 The lock is `out of date` when its data differs from the lock the build would write, and `missing` when
-there is none. `status` exits with 0 only when every target is current and the lock is up to date.
+there is none. For each `edited` target, `status` also prints what to do, as `tangle` does:
+
+```
+dist/a.md: edited since the last tangle; move your change into its source, or delete this file if it holds nothing to keep, then run canon tangle
+```
+
+`status` exits with 0 only when every target is current and the lock is up to date.
 
 ## The lock
 

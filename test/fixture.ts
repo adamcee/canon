@@ -18,6 +18,9 @@ export const files = {
 export const WROTE = 'canon: wrote 5 target(s) and canon.lock.json to dist/\n'
 export const LOCK = 'dist/canon.lock.json'
 export const RUN_LOCK = 'dist/.canon-lock'
+/** What tangle and status say about the target `edited` once it was edited by hand. */
+export const EDITED =
+	'dist/agents/edited.md: edited since the last tangle; move your change into its source, or delete this file if it holds nothing to keep, then run canon tangle'
 
 /** A project built once with tangle. */
 export function built(): string {

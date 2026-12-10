@@ -4,7 +4,19 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { createServer } from 'node:net'
 import { hostname } from 'node:os'
 import { describe, expect, onTestFinished, test } from 'vitest'
-import { allCurrent, at, built, files, LOCK, leftovers, RUN_LOCK, readLock, row, WROTE } from './fixture.ts'
+import {
+	allCurrent,
+	at,
+	built,
+	EDITED,
+	files,
+	LOCK,
+	leftovers,
+	RUN_LOCK,
+	readLock,
+	row,
+	WROTE,
+} from './fixture.ts'
 import { canon, project, snapshot, start } from './helpers.ts'
 
 describe('a broken lock stops status and tangle on the right line, and nothing is written', () => {
@@ -335,8 +347,7 @@ test('tangle stops on a target edited by hand and writes nothing; once it is del
 	expect(canon('tangle', root)).toEqual({
 		code: 1,
 		stdout: '',
-		stderr:
-			'dist/agents/edited.md: this target was edited by hand; move the change into its source agents/edited.md, or delete this file, then run canon tangle again\ncanon: 1 problem(s); nothing written\n',
+		stderr: `${EDITED}\ncanon: 1 problem(s); nothing written\n`,
 	})
 	expect(snapshot(root)).toEqual(before)
 

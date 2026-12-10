@@ -90,7 +90,19 @@ test('mistakes are reported with the file, the line and a fix', () => {
 	).toEqual([
 		'src/entry.md:4: no file has the id "rulez"; did you mean "rules"?',
 		'src/loop.md:3: this include makes a cycle: src/loop#Loop → src/loop#Loop; remove one of these includes',
-		'src/rules.md:1: src/copy.md already has the id "rules"; change one',
+		'src/rules.md:2: src/copy.md already has the id "rules"; change one, or delete the link if one file links to the other',
+	])
+})
+
+test('a second file with an id is reported at its canon-id line', () => {
+	expect(
+		messages({
+			'src/entry.md': 'Text.\n',
+			'src/a.md': '---\ncanon-id: rules\n---\nText.\n',
+			'src/b.md': '---\nname: b\ndescription: B.\ncanon-id: rules\n---\nText.\n',
+		}),
+	).toEqual([
+		'src/b.md:4: src/a.md already has the id "rules"; change one, or delete the link if one file links to the other',
 	])
 })
 
