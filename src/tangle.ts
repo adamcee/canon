@@ -1,14 +1,13 @@
 // The core: source files and a config in; target files, a lock and problems out.
 // Nothing here touches the disk.
-import { createHash } from 'node:crypto'
 import { posix } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { type Line, render, reportLeftovers } from './expand.ts'
+import { hash, type LockTarget } from './lock.ts'
 import { type Problem, parseSource, type Source } from './source.ts'
 import { checkTypes } from './types.ts'
 
 export const CONFIG_FILE = 'canon.yaml'
-export const LOCK_FILE = 'canon.lock.json'
 
 export interface Config {
 	/** Folders whose `.md` files are sources. */
@@ -19,30 +18,12 @@ export interface Config {
 	out: string
 }
 
-/** One source that went into a target, and the target lines its text fills (1-based, inclusive). */
-export interface LockSource {
-	id: string
-	path: string
-	hash: string
-	lines: [number, number][]
-}
-
-export interface LockTarget {
-	path: string
-	hash: string
-	sources: LockSource[]
-}
-
 export interface Result {
 	/** Target text by path under the output folder. */
 	targets: Map<string, string>
 	lock: LockTarget[]
 	problems: Problem[]
 }
-
-export type State = 'current' | 'stale' | 'edited' | 'missing'
-
-const hash = (text: string | Uint8Array) => createHash('sha256').update(text).digest('hex')
 
 export function readConfig(text: string, problems: Problem[]): Config | undefined {
 	const fail = (message: string) => {
@@ -162,55 +143,4 @@ function ranges(lines: Line[], id: string): [number, number][] {
 function unique(problems: Problem[]): Problem[] {
 	const seen = new Map(problems.map((p) => [`${p.file}:${p.line}: ${p.message}`, p]))
 	return [...seen.keys()].sort().map((key) => seen.get(key)!)
-}
-
-/** The lock's text. Its layout is fixed, so the same sources always give the same bytes. */
-export function lockText(lock: LockTarget[]): string {
-	const targets = lock.map((target) =>
-		[
-			'    {',
-			`      "path": ${JSON.stringify(target.path)},`,
-			`      "hash": ${JSON.stringify(target.hash)},`,
-			'      "sources": [',
-			target.sources.map((source) => `        ${JSON.stringify(source)}`).join(',\n'),
-			'      ]',
-			'    }',
-		].join('\n'),
-	)
-	return [
-		'{',
-		'  "canon": 1,',
-		'  "hash": "sha256",',
-		'  "targets": [',
-		targets.join(',\n'),
-		'  ]',
-		'}',
-		'',
-	].join('\n')
-}
-
-/**
- * Compares a fresh build with what is in the output folder.
- * `written` maps a target path to the file's text there, when the file exists.
- */
-export function status(
-	result: Result,
-	written: Map<string, string | Uint8Array>,
-	oldLock: string | undefined,
-): Map<string, State> {
-	const old = new Map<string, LockTarget>()
-	if (oldLock)
-		for (const target of (JSON.parse(oldLock) as { targets: LockTarget[] }).targets)
-			old.set(target.path, target)
-
-	const states = new Map<string, State>()
-	for (const target of result.lock) {
-		const text = written.get(target.path)
-		const before = old.get(target.path)
-		if (text === undefined) states.set(target.path, 'missing')
-		else if (before && hash(text) !== before.hash) states.set(target.path, 'edited')
-		else if (JSON.stringify(before) !== JSON.stringify(target)) states.set(target.path, 'stale')
-		else states.set(target.path, 'current')
-	}
-	return states
 }

@@ -19,7 +19,11 @@ test('tangle writes the targets, and status then reports each one current', () =
 	expect(readFileSync(join(root, 'dist/agents/reviewer.md'), 'utf8')).toBe(
 		'---\nname: reviewer\n---\n\nBe kind.\n\n# Role\n',
 	)
-	expect(canon('status', root)).toEqual({ code: 0, stdout: 'current  agents/reviewer.md\n', stderr: '' })
+	expect(canon('status', root)).toEqual({
+		code: 0,
+		stdout: 'current         agents/reviewer.md\n',
+		stderr: '',
+	})
 })
 
 describe('tangle never writes through a symbolic link on the way to a target', () => {
@@ -86,7 +90,11 @@ test('status reports a target edited into bytes that are not UTF-8 as edited', (
 	})
 	expect(canon('tangle', root).code).toBe(0)
 	writeFileSync(join(root, 'dist/agents/reviewer.md'), Buffer.from('Text \xff.\n', 'latin1'))
-	expect(canon('status', root)).toEqual({ code: 1, stdout: 'edited   agents/reviewer.md\n', stderr: '' })
+	expect(canon('status', root)).toEqual({
+		code: 1,
+		stdout: 'edited          agents/reviewer.md\n',
+		stderr: '',
+	})
 })
 
 test('the example builds files identical to the originals, and its committed output is current', () => {

@@ -1,9 +1,13 @@
 // Rules that hold for any input. fast-check tries random files and shrinks a failure to the smallest one.
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import fc from 'fast-check'
 import type { Nodes } from 'mdast'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import { expect, test } from 'vitest'
+import { lockText } from '../src/lock.ts'
 import { type Config, tangle } from '../src/tangle.ts'
+import { canon, project } from './helpers.ts'
 
 const config: Config = { sources: ['src'], targets: ['src/*.md'], out: 'dist' }
 
@@ -99,5 +103,79 @@ test('schemas change nothing for files with no `canon-type`', () => {
 			expect(tangle(config, files, schemas)).toEqual(tangle(config, files))
 		}),
 		{ numRuns: 200 },
+	)
+})
+
+test('any order of the input files gives the same lock bytes', () => {
+	const ordered = fc.tuple(file, file, file).chain(([entry, a, b]) => {
+		const files: [string, string][] = [
+			['src/entry.md', entry],
+			['src/a.md', a],
+			['src/b.md', b],
+		]
+		return fc.tuple(fc.constant(files), fc.shuffledSubarray(files, { minLength: files.length }))
+	})
+	fc.assert(
+		fc.property(ordered, ([files, shuffled]) => {
+			expect(lockText(tangle(config, new Map(shuffled)).lock)).toBe(
+				lockText(tangle(config, new Map(files)).lock),
+			)
+		}),
+		{ numRuns: 200 },
+	)
+})
+
+/** The same JSON with each object's keys in the order `rank` gives them. */
+function shuffleKeys(value: unknown, rank: (key: string) => number): unknown {
+	if (Array.isArray(value)) return value.map((item) => shuffleKeys(item, rank))
+	if (typeof value !== 'object' || value === null) return value
+	return Object.fromEntries(
+		Object.entries(value)
+			.sort(([a], [b]) => rank(a) - rank(b))
+			.map(([key, item]) => [key, shuffleKeys(item, rank)]),
+	)
+}
+
+test('tangle then status reports every target current, even after the lock is reshaped', () => {
+	// Paragraphs and includes, each its own block. A file includes only files after it, so includes never loop.
+	const text = fc.oneof(
+		fc.constantFrom('Text.', '# Heading', '## Heading', '- item', 'Café ✓'),
+		fc.stringMatching(/^[A-Za-z0-9 .,é✓]{1,30}$/),
+	)
+	const body = (includes: string[]) =>
+		fc
+			.array(
+				fc.oneof(text, fc.constantFrom(...includes.map((id) => `<!-- canon-include: ${id} -->`), 'Text.')),
+				{
+					maxLength: 6,
+				},
+			)
+			.map((blocks) => `${blocks.join('\n\n')}\n`)
+	const sources = fc.record({
+		'src/a.md': body(['src/b', 'src/c']),
+		'src/b.md': body(['src/c']),
+		'src/c.md': body([]),
+	})
+	const current = ['a', 'b', 'c'].map((name) => `current         src/${name}.md\n`).join('')
+	fc.assert(
+		fc.property(sources, fc.func(fc.integer()), fc.constantFrom(0, 1, 2, '\t'), (files, rank, indent) => {
+			const root = project({
+				'canon.yaml': 'canon: 1\nsources: [src]\ntargets: ["src/*.md"]\nout: dist\n',
+				...files,
+			})
+			expect(canon('tangle', root)).toEqual({
+				code: 0,
+				stdout: 'canon: wrote 3 target(s) and canon.lock.json to dist/\n',
+				stderr: '',
+			})
+			expect(canon('status', root)).toEqual({ code: 0, stdout: current, stderr: '' })
+			const lock = join(root, 'dist/canon.lock.json')
+			writeFileSync(
+				lock,
+				JSON.stringify(shuffleKeys(JSON.parse(readFileSync(lock, 'utf8')), rank), null, indent),
+			)
+			expect(canon('status', root)).toEqual({ code: 0, stdout: current, stderr: '' })
+		}),
+		{ numRuns: 10 },
 	)
 })
