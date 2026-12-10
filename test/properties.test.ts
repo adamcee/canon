@@ -1,13 +1,10 @@
 // Rules that hold for any input. fast-check tries random files and shrinks a failure to the smallest one.
-import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import fc from 'fast-check'
 import type { Nodes } from 'mdast'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import { expect, test } from 'vitest'
-import { lockText } from '../src/lock.ts'
+import { lockText, readLock, sameLock, status } from '../src/lock.ts'
 import { type Config, tangle } from '../src/tangle.ts'
-import { canon, project } from './helpers.ts'
 
 const config: Config = { sources: ['src'], targets: ['src/*.md'], out: 'dist' }
 
@@ -64,7 +61,10 @@ const line = fc.oneof(
 )
 const file = fc.array(line, { maxLength: 10 }).map((lines) => lines.join('\n'))
 
-test('after a clean check, no target holds `canon-includ` outside code', () => {
+// Many runs each: a busy CI machine needs more than the default five seconds.
+const SLOW = { timeout: 30_000 }
+
+test('after a clean check, no target holds `canon-includ` outside code', SLOW, () => {
 	fc.assert(
 		fc.property(file, file, file, (entry, a, b) => {
 			const result = tangle(
@@ -87,7 +87,7 @@ test('after a clean check, no target holds `canon-includ` outside code', () => {
 	)
 })
 
-test('schemas change nothing for files with no `canon-type`', () => {
+test('schemas change nothing for files with no `canon-type`', SLOW, () => {
 	const schemas = new Map([
 		['schemas/base.json', '{ "type": "object", "required": ["description"] }'],
 		['schemas/skill.json', '{ "$ref": "base.json", "unevaluatedProperties": false }'],
@@ -106,7 +106,7 @@ test('schemas change nothing for files with no `canon-type`', () => {
 	)
 })
 
-test('any order of the input files gives the same lock bytes', () => {
+test('any order of the input files gives the same lock bytes', SLOW, () => {
 	const ordered = fc.tuple(file, file, file).chain(([entry, a, b]) => {
 		const files: [string, string][] = [
 			['src/entry.md', entry],
@@ -136,7 +136,7 @@ function shuffleKeys(value: unknown, rank: (key: string) => number): unknown {
 	)
 }
 
-test('tangle then status reports every target current, even after the lock is reshaped', () => {
+test('tangle then status reports every target current, even after the lock is reshaped', SLOW, () => {
 	// Paragraphs and includes, each its own block. A file includes only files after it, so includes never loop.
 	const text = fc.oneof(
 		fc.constantFrom('Text.', '# Heading', '## Heading', '- item', 'Café ✓'),
@@ -156,26 +156,25 @@ test('tangle then status reports every target current, even after the lock is re
 		'src/b.md': body(['src/c']),
 		'src/c.md': body([]),
 	})
-	const current = ['a', 'b', 'c'].map((name) => `current         src/${name}.md\n`).join('')
 	fc.assert(
 		fc.property(sources, fc.func(fc.integer()), fc.constantFrom(0, 1, 2, '\t'), (files, rank, indent) => {
-			const root = project({
-				'canon.yaml': 'canon: 1\nsources: [src]\ntargets: ["src/*.md"]\nout: dist\n',
-				...files,
-			})
-			expect(canon('tangle', root)).toEqual({
-				code: 0,
-				stdout: 'canon: wrote 3 target(s) and canon.lock.json to dist/\n',
-				stderr: '',
-			})
-			expect(canon('status', root)).toEqual({ code: 0, stdout: current, stderr: '' })
-			const lock = join(root, 'dist/canon.lock.json')
-			writeFileSync(
-				lock,
-				JSON.stringify(shuffleKeys(JSON.parse(readFileSync(lock, 'utf8')), rank), null, indent),
-			)
-			expect(canon('status', root)).toEqual({ code: 0, stdout: current, stderr: '' })
+			const result = tangle(config, new Map(Object.entries(files)))
+			expect(result.problems).toEqual([])
+			// The targets as tangle writes them, read back against a lock in this text.
+			const allCurrent = (text: string) => {
+				const old = readLock(text, 'dist/canon.lock.json')
+				if (!Array.isArray(old)) throw new Error(old.message)
+				expect(sameLock(old, result.lock)).toBe(true)
+				expect([...status(result.lock, result.targets, old).values()]).toEqual([
+					'current',
+					'current',
+					'current',
+				])
+			}
+			const text = lockText(result.lock)
+			allCurrent(text)
+			allCurrent(JSON.stringify(shuffleKeys(JSON.parse(text), rank), null, indent))
 		}),
-		{ numRuns: 10 },
+		{ numRuns: 300 },
 	)
 })
