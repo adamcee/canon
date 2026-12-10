@@ -145,7 +145,9 @@ function load(root: string): { config?: Config; result?: Result; problems: Probl
 		sources.push(...filesIn(root, folder, '.md', problems))
 	}
 	// Every schema is read, so a broken one fails even when no source uses it.
-	const schemaPaths = existsSync(join(root, SCHEMAS)) ? filesIn(root, SCHEMAS, '.json', problems) : []
+	// lstat, not exists, so a `schemas` link to nothing is walked and reported, not taken as no folder.
+	const hasSchemas = lstatSync(join(root, SCHEMAS), { throwIfNoEntry: false }) !== undefined
+	const schemaPaths = hasSchemas ? filesIn(root, SCHEMAS, '.json', problems) : []
 	// A file or folder canon cannot read would give false problems in each file that uses it, so the check stops here.
 	if (problems.length > 0) return { config, problems: problems.sort(byPlace) }
 

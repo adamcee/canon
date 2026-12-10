@@ -428,6 +428,15 @@ describe('symbolic links in sources and schemas', () => {
 		})
 	})
 
+	test('a schemas folder that links to nothing fails, with no second message from the typed file', () => {
+		const root = linked(typed, 'schemas', 'nowhere')
+		expect(canon('check', root)).toEqual({
+			code: 1,
+			stdout: '',
+			stderr: 'schemas:1: this symbolic link points to nothing; fix it or delete it\ncanon: 1 problem(s)\n',
+		})
+	})
+
 	test('a link to a folder inside the project is followed', () => {
 		const root = linked(
 			{

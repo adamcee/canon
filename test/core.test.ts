@@ -470,6 +470,12 @@ describe('a byte-order mark', () => {
 		expect(result.targets.get('src/entry.md')).toBe('## Sub\n\nText.\n')
 	})
 
+	test('before a block quote does not hide an include inside it', () => {
+		expect(
+			messages({ 'src/entry.md': '\uFEFF><!-- canon-include: src/r -->\n', 'src/r.md': 'R.\n' }),
+		).toEqual(['src/entry.md:1: an include cannot sit inside a block quote; move it out of the quote'])
+	})
+
 	test('before an include stays on the first line of the included text only', () => {
 		const result = build({
 			'src/entry.md': '\uFEFF<!-- canon-include: src/r -->\n',

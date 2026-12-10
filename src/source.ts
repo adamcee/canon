@@ -144,8 +144,10 @@ function readHeader(source: Source, problems: Problem[]): void {
 
 function readBody(source: Source, problems: Problem[]): void {
 	const { lines, includes } = source
-	// The parser skips a byte-order mark, so its offsets count from after it; so does this text.
+	// The parser skips a byte-order mark, so its offsets and its columns on line 1 count from after it.
+	// This text and lineAt do the same.
 	const body = lines.join('').replace(/^\uFEFF/, '')
+	const lineAt = (i: number) => (i === 0 ? lines[0].replace(/^\uFEFF/, '') : lines[i])
 	const problem = (bodyLine: number, message: string) =>
 		problems.push({ file: source.path, line: source.header.length + bodyLine + 1, message })
 
@@ -156,7 +158,13 @@ function readBody(source: Source, problems: Problem[]): void {
 			// A comment inside a paragraph, a heading or a table is inline, so it is not on a line of its own.
 			const own = parent?.type === 'root' || parent?.type === 'listItem' || parent?.type === 'blockquote'
 			const include =
-				own && start.line === end.line ? INCLUDE.exec(lines[at].slice(start.column - 1).trim()) : null
+				own && start.line === end.line
+					? INCLUDE.exec(
+							lineAt(at)
+								.slice(start.column - 1)
+								.trim(),
+						)
+					: null
 			// Anything else with `canon-include` in it is reported once the target is rendered.
 			if (include) {
 				if (inQuote) {
