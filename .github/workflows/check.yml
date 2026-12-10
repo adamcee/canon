@@ -13,6 +13,8 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    # A test that writes to a named pipe blocks until canon reads it, and no test timeout can stop a blocked write.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

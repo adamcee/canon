@@ -6,7 +6,7 @@ import { expect, test } from 'vitest'
 import { lockText, readLock, sameLock, status } from '../src/lock.ts'
 import { type Config, tangle } from '../src/tangle.ts'
 
-const config: Config = { sources: ['src'], targets: ['src/*.md'], out: 'dist' }
+const config: Config = { sources: ['src'], targets: ['src/*.md'], out: 'dist', lineEnding: 'lf' }
 
 /** The text with every code span and code block blanked out, as a Markdown reader sees it. */
 function outsideCode(text: string): string {

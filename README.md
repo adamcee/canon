@@ -32,8 +32,11 @@ was built from, a content hash of each source, and which target lines came from 
   by hand, is missing or is no longer built.
 - **Trace a line to its source.** Look up the line number in the lock to see which source it came from.
 
-`canon` copies source lines and never reformats them. A file with no includes comes out byte for byte
-the same, and you can run `canon` on a folder of agent files you already have.
+`canon` never changes your text, apart from line endings: it copies source lines and never reformats
+them. A file that uses none of `canon`'s syntax comes out byte for byte the same, once its line endings are
+the ones `canon` writes, so you can run `canon` on a folder of agent files you already have. That syntax is
+includes, `canon-` header keys and comments, and a first line of `---`, which opens a
+[header](#headers).
 
 ## Try it
 
@@ -67,9 +70,19 @@ out: dist
 | `sources` | The folders that hold files you can include. |
 | `targets` | Patterns that choose which sources to build. Each target keeps its path under `out`. |
 | `out` | The output folder. `canon` writes only to this folder, and never through a symbolic link. |
+| `lineEnding` | Optional. The line ending of every target: `lf`, the default, or `crlf`. |
 
 `canon` reads UTF-8 files only. A source or `canon.yaml` in another encoding fails the check; convert it
-to UTF-8.
+to UTF-8. A byte-order mark at the start of a file is allowed. The file's own target keeps it, and a file
+that includes it does not copy it.
+
+**Line endings.** `canon` writes every target with the line ending `lineEnding` names. A source with CRLF
+or CR line endings is converted, so a target never mixes them. The lock always has LF line endings.
+
+**Symbolic links.** A link in a `sources` folder or in `schemas` is followed while it stays inside the
+project. A link to a file or folder outside the project, a link back to a folder that holds it, and a link
+to nothing each fail the check. The check then stops, because the files that use them would report
+problems that are not real.
 
 ## Includes
 
@@ -133,6 +146,10 @@ Be brief.
   that file does have.
 
 ## Headers
+
+A file whose first line is `---` has a header, which runs to the next `---` line and must be YAML
+`key: value` lines. So a file that opens with a `---` rule, a line of text and another `---` fails the
+check; to open a file with a horizontal rule, write `***` instead.
 
 `canon` reads only the header keys that start with `canon-`: `canon-id` and `canon-type`. Every other
 key, a plain `id:` included, is left to the tools that read your files, unless the file has a type. A
@@ -201,7 +218,8 @@ requires a `description`:
 | `canon tangle [folder]` | Runs the check, then writes the targets and the lock. It stops and writes nothing when a target was edited by hand. It deletes nothing: when an old target is no longer built, it tells you to delete it. |
 | `canon status [folder]` | Reports the state of each target and of the lock. It writes nothing. |
 
-Each command exits with status 1 when it finds a problem. An error looks like this:
+`canon --help` prints the usage. Each command exits with status 1 when it finds a problem. An error looks
+like this:
 
 ```
 agents/reviewer.md:5: no file has the id "ground-rule"; did you mean "ground-rules"?
@@ -248,8 +266,8 @@ Mark the lock as generated, so GitHub collapses it in pull request diffs, by add
 canon.lock.json linguist-generated=true
 ```
 
-List it in your formatter's ignore file too, such as `.prettierignore`, so the formatter leaves its
-layout alone.
+List the whole output folder, lock included, in your formatter's ignore file; see
+[Formatters and linters](#formatters-and-linters).
 
 ## How tangle writes
 
@@ -272,6 +290,13 @@ output folder, while it writes. The file names the process, its host and its sta
 The next `tangle` that holds the run lock deletes any `*.canon-tmp` files a stopped run left behind.
 `canon check` and `canon status` never take the run lock. They report one that is in the way, and any
 `*.canon-tmp` files.
+
+## Formatters and linters
+
+Format and lint your sources only. A target is a copy of text from its sources, so formatted sources give
+formatted targets. List the output folder in your formatter's and linter's ignore files, such as
+`.prettierignore`. A formatter that changes a target makes it `edited`, and `canon tangle` then stops until
+you move the change into its source or delete the target.
 
 ## Planned
 

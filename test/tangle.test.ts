@@ -1,6 +1,7 @@
 // tangle's safe writes: the lock it trusts, staging, the run lock and hand-edited targets.
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { hostname } from 'node:os'
 import { describe, expect, onTestFinished, test } from 'vitest'
 import { allCurrent, at, built, files, LOCK, leftovers, RUN_LOCK, readLock, row, WROTE } from './fixture.ts'
@@ -89,6 +90,43 @@ describe('a folder where the lock should be stops status and tangle, and nothing
 		expect(snapshot(root)).toEqual(before)
 	})
 })
+
+// Windows makes no socket at a file path, so this runs on Unix only.
+describe.skipIf(process.platform === 'win32')(
+	'a socket where the lock should be stops status and tangle, and nothing is written',
+	() => {
+		const message = `${LOCK}: this is a socket, but canon writes a file here; move or delete it\n`
+		const lockSocket = async () => {
+			const root = built()
+			rmSync(at(root, LOCK))
+			const server = createServer()
+			await new Promise((resolve) => server.listen(at(root, LOCK), () => resolve(undefined)))
+			onTestFinished(() => {
+				server.close()
+			})
+			return root
+		}
+
+		test('status', async () => {
+			const root = await lockSocket()
+			const before = snapshot(root)
+			expect(canon('status', root)).toEqual({ code: 1, stdout: '', stderr: message })
+			expect(snapshot(root)).toEqual(before)
+		})
+
+		test('tangle', async () => {
+			const root = await lockSocket()
+			const before = snapshot(root)
+			expect(canon('tangle', root)).toEqual({
+				code: 1,
+				stdout: '',
+				stderr: `${message}canon: 1 problem(s); nothing written\n`,
+			})
+			expect(snapshot(root)).toEqual(before)
+			expect(existsSync(at(root, RUN_LOCK))).toBe(false)
+		})
+	},
+)
 
 describe('when staging fails, every target and the lock stay as they were', () => {
 	test('a folder where a target file should be', () => {

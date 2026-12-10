@@ -14,9 +14,9 @@ import {
 	writeFileSync,
 } from 'node:fs'
 import { hostname } from 'node:os'
-import { dirname, join, posix, relative, sep } from 'node:path'
+import { dirname, isAbsolute, join, posix, relative, sep } from 'node:path'
 import { LOCK_FILE, type LockTarget, lockText, readLock, sameLock, status } from './lock.ts'
-import type { Problem } from './source.ts'
+import { byPlace, type Problem } from './source.ts'
 import { CONFIG_FILE, type Config, type Result, readConfig, tangle } from './tangle.ts'
 import { SCHEMAS } from './types.ts'
 
@@ -32,13 +32,15 @@ const RUN_LOCK = '.canon-lock'
 /** A file is written under its name plus this, then renamed over the real file. */
 const TEMP = '.canon-tmp'
 
-/** Check if a path is inside a directory. Follows symbolic links. */
-const within = (folder: string, path: string) =>
-	!relative(realpathSync(folder), realpathSync(path)).startsWith('..')
+/** Whether a folder holds a path, or is that path. Both are real paths, with no links in them. */
+function holds(folder: string, path: string): boolean {
+	const rel = relative(folder, path)
+	return rel.split(sep)[0] !== '..' && !isAbsolute(rel)
+}
 
 /**
  * The first symbolic link on the way from the project folder down to a path inside it, if there is one.
- * The project folder itself may be a link; only the folders canon writes into are checked.
+ * The project folder itself may be a link; only the path below it is checked.
  */
 function firstLink(root: string, path: string): string | undefined {
 	let current = ''
@@ -76,6 +78,53 @@ function readUtf8(root: string, path: string, problems: Problem[]): string {
 	return bytes.toString('utf8')
 }
 
+const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code
+
+/**
+ * The files in a folder of the project, and its subfolders, whose names end in `ext`, as paths from the
+ * project root. A symbolic link is followed while it stays inside the project. A link out of the
+ * project, to nothing, or back to a folder this walk is already in is a problem instead.
+ */
+function filesIn(root: string, folder: string, ext: string, problems: Problem[]): string[] {
+	const project = realpathSync(root)
+	const found: string[] = []
+	const problem = (path: string, message: string) => problems.push({ file: path, line: 1, message })
+	// `above` holds the real path of each folder the walk is in, so a link back to one is a loop.
+	const visit = (path: string, above: string[]): void => {
+		const full = join(root, path)
+		let real: string
+		try {
+			real = realpathSync(full)
+		} catch (error) {
+			if (errorCode(error) === 'ELOOP') problem(path, 'this symbolic link leads back to itself; delete it')
+			else if (errorCode(error) !== 'ENOENT') throw error
+			// A dead link may have been meant as a folder, so it fails whatever its name.
+			else problem(path, 'this symbolic link points to nothing; fix it or delete it')
+			return
+		}
+		const isFolder = statSync(full).isDirectory()
+		if (!isFolder && !path.endsWith(ext)) return
+		if (!holds(project, real)) {
+			// Inside the walk, the entry itself is the link. The folder the walk starts in can sit under a linked folder.
+			const at = (above.length === 0 && firstLink(root, path)) || path
+			problem(
+				at,
+				isFolder || at !== path
+					? 'this links to a folder outside the project; copy the folder in'
+					: 'this links to a file outside the project; copy the file in',
+			)
+		} else if (!isFolder) {
+			found.push(path)
+		} else if (above.some((outer) => holds(real, outer))) {
+			problem(path, 'this symbolic link leads back to a folder that holds it, which makes a loop; delete it')
+		} else {
+			for (const name of readdirSync(full)) visit(posix.join(path, name), [...above, real])
+		}
+	}
+	visit(folder, [])
+	return found
+}
+
 function load(root: string): { config?: Config; result?: Result; problems: Problem[] } {
 	const problems: Problem[] = []
 	if (!existsSync(join(root, CONFIG_FILE))) {
@@ -87,50 +136,28 @@ function load(root: string): { config?: Config; result?: Result; problems: Probl
 	const config = readConfig(configText, problems)
 	if (!config) return { problems }
 
-	const files = new Map<string, string>()
+	const sources: string[] = []
 	for (const folder of config.sources) {
 		if (!existsSync(join(root, folder))) {
 			problems.push({ file: CONFIG_FILE, line: 1, message: `the sources folder "${folder}" does not exist` })
 			continue
 		}
-		for (const name of readdirSync(join(root, folder), { recursive: true, encoding: 'utf8' })) {
-			if (!name.endsWith('.md')) continue
-			const path = join(folder, name).split(sep).join('/')
-			if (!within(root, join(root, path))) {
-				problems.push({
-					file: path,
-					line: 1,
-					message: 'this links to a file outside the project; copy the file in',
-				})
-				continue
-			}
-			files.set(path, readUtf8(root, path, problems))
-		}
+		sources.push(...filesIn(root, folder, '.md', problems))
 	}
 	// Every schema is read, so a broken one fails even when no source uses it.
-	const schemas = new Map<string, string>()
-	if (existsSync(join(root, SCHEMAS))) {
-		for (const name of readdirSync(join(root, SCHEMAS), { recursive: true, encoding: 'utf8' })) {
-			if (!name.endsWith('.json')) continue
-			const path = join(SCHEMAS, name).split(sep).join('/')
-			if (!within(root, join(root, path))) {
-				problems.push({
-					file: path,
-					line: 1,
-					message: 'this links to a file outside the project; copy the file in',
-				})
-				continue
-			}
-			schemas.set(path, readUtf8(root, path, problems))
-		}
-	}
+	// lstat, not exists, so a `schemas` link to nothing is walked and reported, not taken as no folder.
+	const hasSchemas = lstatSync(join(root, SCHEMAS), { throwIfNoEntry: false }) !== undefined
+	const schemaPaths = hasSchemas ? filesIn(root, SCHEMAS, '.json', problems) : []
+	// A file or folder canon cannot read would give false problems in each file that uses it, so the check stops here.
+	if (problems.length > 0) return { config, problems: problems.sort(byPlace) }
+
+	const files = new Map(sources.map((path) => [path, readUtf8(root, path, problems)]))
+	const schemas = new Map(schemaPaths.map((path) => [path, readUtf8(root, path, problems)]))
 	const result = tangle(config, files, schemas)
-	return { config, result, problems: [...problems, ...result.problems] }
+	return { config, result, problems: [...problems, ...result.problems].sort(byPlace) }
 }
 
 const say = (problem: Problem) => `${problem.file}:${problem.line}: ${problem.message}`
-
-const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code
 
 /** A failed write in plain words, with what to do about it. `folder` is where canon tried to write. */
 function cannotWrite(error: unknown, folder: string): string {
@@ -283,7 +310,11 @@ function oldLock(root: string, out: string): LockTarget[] | string | undefined {
 	const rel = posix.join(out, LOCK_FILE)
 	const stat = statSync(join(root, rel), { throwIfNoEntry: false })
 	if (!stat) return undefined
-	if (stat.isDirectory()) return `${rel}: this is a folder, but canon writes a file here; move or delete it`
+	// A named pipe reads like a file. Reading a socket or a device fails or never ends.
+	if (!stat.isFile() && !stat.isFIFO()) {
+		const kind = stat.isDirectory() ? 'a folder' : stat.isSocket() ? 'a socket' : 'a device'
+		return `${rel}: this is ${kind}, but canon writes a file here; move or delete it`
+	}
 	const lock = readLock(readFileSync(join(root, rel), 'utf8'), rel)
 	return Array.isArray(lock) ? lock : say(lock)
 }
@@ -408,15 +439,24 @@ function write(root: string, config: Config, result: Result): number {
 }
 
 function main(): number {
-	const [command, root = '.'] = process.argv.slice(2)
-	if (!['check', 'tangle', 'status'].includes(command)) {
+	const args = process.argv.slice(2)
+	if (args.includes('--help') || args.includes('-h')) {
 		console.log(USAGE)
-		return command === undefined || command === '--help' ? 0 : 1
+		return 0
+	}
+	const [command, root = '.', ...rest] = args
+	// An option canon does not know is not a project folder, and neither is a second folder.
+	const option = args.find((arg) => arg.startsWith('-'))
+	if (option) console.error(`canon: unknown option ${option}`)
+	else if (rest.length > 0) console.error(`canon: give one project folder; "${rest[0]}" is a second one`)
+	if (!['check', 'tangle', 'status'].includes(command) || option || rest.length > 0) {
+		console.log(USAGE)
+		return command === undefined ? 0 : 1
 	}
 	const { config, result, problems } = load(root)
 	for (const p of problems) console.error(say(p))
 	if (problems.length > 0 || !config || !result) {
-		console.error(`canon: ${problems.length} problem(s); nothing written`)
+		console.error(`canon: ${problems.length} problem(s)${command === 'tangle' ? '; nothing written' : ''}`)
 		return 1
 	}
 	if (command === 'tangle') return write(root, config, result)

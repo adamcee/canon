@@ -2,14 +2,14 @@ import { describe, expect, test } from 'vitest'
 import { lockText } from '../src/lock.ts'
 import { type Config, tangle } from '../src/tangle.ts'
 
-const config: Config = { sources: ['src'], targets: ['src/entry*.md'], out: 'dist' }
+const config: Config = { sources: ['src'], targets: ['src/entry*.md'], out: 'dist', lineEnding: 'lf' }
 const build = (files: Record<string, string>) => tangle(config, new Map(Object.entries(files)))
 const messages = (files: Record<string, string>) =>
 	build(files).problems.map((p) => `${p.file}:${p.line}: ${p.message}`)
 
-test('a file with no include comes out byte for byte the same', () => {
+test("a file that uses none of canon's syntax comes out byte for byte the same", () => {
 	const text =
-		'---\nname: a\n---\n# Title\r\n\n```\n<!-- canon-include: not-an-include -->\n```\n\nText with `<!-- canon-include: code -->`.'
+		'---\nname: a\n---\n# Title\n\n```\n<!-- canon-include: not-an-include -->\n```\n\nText with `<!-- canon-include: code -->`.'
 	const result = build({ 'src/entry.md': text })
 	expect(result.problems).toEqual([])
 	expect(result.targets.get('src/entry.md')).toBe(text)
@@ -196,13 +196,13 @@ describe('an include can name a section by its heading', () => {
 				'src/pipe.md': '## A | B\n',
 			}),
 		).toEqual([
-			'src/entry.md:11: "src/pipe" has no heading "A | C"; did you mean "A | B"? Its headings are "A | B"',
-			'src/entry.md:13: "rules" has no heading "^tone"; did you mean "Tone"? Its headings are "Rules", "Tone" and "Length"',
 			'src/entry.md:1: "rules" has no heading "Tones"; did you mean "Tone"? Its headings are "Rules", "Tone" and "Length"',
 			'src/entry.md:3: "rules" has no heading "Style"; its headings are "Rules", "Tone" and "Length"',
 			'src/entry.md:5: "src/plain" has no heading "Tone"; it has no top-level headings, so include the whole file',
 			'src/entry.md:7: "src/quoted" has no heading "Quoted"; it has no top-level headings, so include the whole file',
 			'src/entry.md:9: "src/setext" has no heading "Tone"; its headings are "Tone and length"',
+			'src/entry.md:11: "src/pipe" has no heading "A | C"; did you mean "A | B"? Its headings are "A | B"',
+			'src/entry.md:13: "rules" has no heading "^tone"; did you mean "Tone"? Its headings are "Rules", "Tone" and "Length"',
 		])
 	})
 
@@ -395,6 +395,121 @@ describe('canon reads only header keys that start with `canon-`', () => {
 		).toEqual([
 			'src/entry.md:3: write the id as `canon-id: name`, using letters, digits, ".", "-", "_" and "/"',
 			'src/entry.md:4: unknown header key "canon-idd"; the canon keys are canon-id and canon-type',
+		])
+	})
+})
+
+test('problems sort by line number, so line 3 comes before line 13', () => {
+	expect(
+		messages({
+			'src/entry.md': `${'Text.\n\n'.repeat(6)}<!-- canon-include: nowhere -->\n\n<!-- canon-include: nor-here -->\n`,
+		}),
+	).toEqual([
+		'src/entry.md:13: no file has the id "nowhere"; check the spelling',
+		'src/entry.md:15: no file has the id "nor-here"; check the spelling',
+	])
+	expect(
+		messages({
+			'src/entry.md': `Text.\n\n<!-- canon-include: nowhere -->\n${'\nText.\n'.repeat(5)}\n<!-- canon-include: nor-here -->\n`,
+		}),
+	).toEqual([
+		'src/entry.md:3: no file has the id "nowhere"; check the spelling',
+		'src/entry.md:15: no file has the id "nor-here"; check the spelling',
+	])
+})
+
+test('a file that opens with a `---` rule, a line of prose and another `---` is read as a header, and fails the check', () => {
+	expect(messages({ 'src/entry.md': '---\nA line of prose.\n---\nText.\n' })).toEqual([
+		'src/entry.md:1: the header is not a list of `key: value` lines; fix its YAML',
+	])
+})
+
+describe('a quoted-id hint quotes the id as YAML reads it, on the line of its key', () => {
+	test.each([
+		['a comment after the value', 'canon-id: 42 # note', 2, '42'],
+		['a quoted key', 'name: a\n"canon-id": 42', 3, '42'],
+		['a flow mapping over two lines', '{name: a,\n canon-id: true}', 3, 'true'],
+	])('%s', (_, yaml, line, written) => {
+		expect(messages({ 'src/entry.md': `---\n${yaml}\n---\nText.\n` })).toEqual([
+			`src/entry.md:${line}: write the id in quotes, as in \`canon-id: "${written}"\``,
+		])
+	})
+
+	test('a value whose text is not a good id gets the general id message', () => {
+		expect(messages({ 'src/entry.md': '---\ncanon-id: +1\n---\nText.\n' })).toEqual([
+			'src/entry.md:2: write the id as `canon-id: name`, using letters, digits, ".", "-", "_" and "/"',
+		])
+	})
+})
+
+describe('a byte-order mark', () => {
+	test('does not hide the header, and the target keeps it', () => {
+		const result = build({
+			'src/entry.md': '\uFEFF---\ncanon-id: entry\n---\n<!-- canon-include: rules -->\n',
+			'src/rules.md': '\uFEFF---\ncanon-id: rules\n---\nBe kind.\n',
+		})
+		expect(result.problems).toEqual([])
+		expect(result.targets.get('src/entry.md')).toBe('\uFEFF---\ncanon-id: entry\n---\nBe kind.\n')
+	})
+
+	test('of an included file with no header is not copied into the target', () => {
+		const result = build({
+			'src/entry.md': 'Intro.\n\n<!-- canon-include: src/rules -->\n',
+			'src/rules.md': '\uFEFFBe kind.\n',
+		})
+		expect(result.problems).toEqual([])
+		expect(result.targets.get('src/entry.md')).toBe('Intro.\n\nBe kind.\n')
+	})
+
+	test('in a file with no header does not shift its headings, so a section is found by name', () => {
+		const result = build({
+			'src/entry.md': '<!-- canon-include: src/plain#Sub -->\n',
+			'src/plain.md': '\uFEFF# Plain\n\nBody.\n\n## Sub\n\nText.\n',
+		})
+		expect(result.problems).toEqual([])
+		expect(result.targets.get('src/entry.md')).toBe('## Sub\n\nText.\n')
+	})
+
+	test('before a block quote does not hide an include inside it', () => {
+		expect(
+			messages({ 'src/entry.md': '\uFEFF><!-- canon-include: src/r -->\n', 'src/r.md': 'R.\n' }),
+		).toEqual(['src/entry.md:1: an include cannot sit inside a block quote; move it out of the quote'])
+	})
+
+	test('before an include stays on the first line of the included text only', () => {
+		const result = build({
+			'src/entry.md': '\uFEFF<!-- canon-include: src/r -->\n',
+			'src/r.md': 'Line one.\nLine two.\n',
+		})
+		expect(result.problems).toEqual([])
+		expect(result.targets.get('src/entry.md')).toBe('\uFEFFLine one.\nLine two.\n')
+	})
+})
+
+describe('line endings', () => {
+	const files = {
+		'src/entry.md':
+			'---\r\nname: a\r\n---\r\nIntro.\n\n<!-- canon-include: src/crlf -->\n\n<!-- canon-include: src/cr#Tone -->\n',
+		'src/crlf.md': 'Line one.\r\nLine two.\r\n',
+		'src/cr.md': '# Title\r\r## Tone\rBe plain.\r',
+	}
+	const target = '---\nname: a\n---\nIntro.\n\nLine one.\nLine two.\n\n## Tone\nBe plain.\n'
+
+	test('a target gets LF only, whatever the line endings of its sources', () => {
+		const result = build(files)
+		expect(result.problems).toEqual([])
+		expect(result.targets.get('src/entry.md')).toBe(target)
+	})
+
+	test('with `lineEnding: crlf`, a target gets CRLF only', () => {
+		const result = tangle({ ...config, lineEnding: 'crlf' }, new Map(Object.entries(files)))
+		expect(result.problems).toEqual([])
+		expect(result.targets.get('src/entry.md')).toBe(target.replaceAll('\n', '\r\n'))
+	})
+
+	test('a file with CR-only line endings is read line by line, and its problems name the right line', () => {
+		expect(messages({ 'src/entry.md': 'Text.\r<!-- x -->\r\r<!-- canon-include: nowhere -->\r' })).toEqual([
+			'src/entry.md:4: no file has the id "nowhere"; check the spelling',
 		])
 	})
 })

@@ -75,16 +75,19 @@ function include(source: Source, at: number, text: string, ctx: Context, stack: 
 	}
 
 	let body = render(target, ctx, [...stack, key], found[0])
+	// A byte-order mark belongs at the start of a file, so the included text, which lands inside a target, drops it.
+	if (body.length > 0) body[0] = { ...body[0], text: body[0].text.replace(/^\uFEFF/, '') }
 	while (body.length > 0 && isBlank(body[0])) body = body.slice(1)
 	while (body.length > 0 && isBlank(body[body.length - 1])) body = body.slice(0, -1)
 
 	// The first line takes the include's place; later lines are indented to match it.
 	const prefix = text.slice(0, text.indexOf('<!--'))
-	const indent = prefix.replace(/\S/g, ' ')
-	const ending = /\r?\n$/.exec(text)?.[0] ?? ''
+	// A byte-order mark before the include stays on the first line only. `\s` matches it, so it goes first.
+	const indent = prefix.replace(/^\uFEFF/, '').replace(/\S/g, ' ')
+	const ending = text.endsWith('\n') ? '\n' : ''
 	return body.map((line, i) => {
 		const lead = i === 0 ? prefix : isBlank(line) ? '' : indent
-		const rest = i === body.length - 1 ? line.text.replace(/\r?\n$/, '') + ending : line.text
+		const rest = i === body.length - 1 ? line.text.replace(/\n$/, '') + ending : line.text
 		return { text: lead + rest, source: line.source, line: line.line }
 	})
 }
