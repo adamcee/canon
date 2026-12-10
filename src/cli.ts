@@ -10,6 +10,7 @@ import {
 	realpathSync,
 	renameSync,
 	rmSync,
+	type Stats,
 	statSync,
 	writeFileSync,
 } from 'node:fs'
@@ -51,14 +52,14 @@ function firstLink(root: string, path: string): string | undefined {
 	return undefined
 }
 
-/** The 1-based line of the first byte that is not UTF-8. A line break byte is never part of a longer character. */
+/**
+ * The 1-based line of the first byte that is not UTF-8. Lines break at CRLF, CR and LF, as the sources
+ * are split. Latin-1 keeps one character for each byte, and a line break byte is never part of a longer
+ * character, so each line's bytes are checked on their own.
+ */
 function badLine(bytes: Buffer): number {
-	let start = 0
-	for (let line = 1; ; line++) {
-		const end = bytes.indexOf(0x0a, start)
-		if (end === -1 || !isUtf8(bytes.subarray(start, end))) return line
-		start = end + 1
-	}
+	const lines = bytes.toString('latin1').split(/\r\n?|\n/)
+	return lines.findIndex((line) => !isUtf8(Buffer.from(line, 'latin1'))) + 1
 }
 
 /**
@@ -80,14 +81,25 @@ function readUtf8(root: string, path: string, problems: Problem[]): string {
 
 const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code
 
+/** What a path is, in words, for a message that says canon needs something else there. */
+function kind(stat: Stats): string {
+	if (stat.isFile()) return 'a file'
+	if (stat.isDirectory()) return 'a folder'
+	if (stat.isSocket()) return 'a socket'
+	return stat.isFIFO() ? 'a named pipe' : 'a device'
+}
+
 /**
- * The files in a folder of the project, and its subfolders, whose names end in `ext`, as paths from the
- * project root. A symbolic link is followed while it stays inside the project. A link out of the
- * project, to nothing, or back to a folder this walk is already in is a problem instead.
+ * The files in these folders of the project, and their subfolders, whose names end in `ext`, as paths
+ * from the project root. A symbolic link is followed while it stays inside the project. A link out of the
+ * project, to nothing, or back to a folder this walk is already in is a problem instead. A file that two
+ * paths reach is read once, under the first path the walk finds: the folders in order, and the names in
+ * each folder sorted.
  */
-function filesIn(root: string, folder: string, ext: string, problems: Problem[]): string[] {
+function filesIn(root: string, folders: string[], ext: string, problems: Problem[]): string[] {
 	const project = realpathSync(root)
 	const found: string[] = []
+	const seen = new Set<string>()
 	const problem = (path: string, message: string) => problems.push({ file: path, line: 1, message })
 	// `above` holds the real path of each folder the walk is in, so a link back to one is a loop.
 	const visit = (path: string, above: string[]): void => {
@@ -102,26 +114,34 @@ function filesIn(root: string, folder: string, ext: string, problems: Problem[])
 			else problem(path, 'this symbolic link points to nothing; fix it or delete it')
 			return
 		}
-		const isFolder = statSync(full).isDirectory()
-		if (!isFolder && !path.endsWith(ext)) return
+		const stat = statSync(full)
+		const isFolder = stat.isDirectory()
+		const start = above.length === 0
+		if (!isFolder && !start && !path.endsWith(ext)) return
 		if (!holds(project, real)) {
 			// Inside the walk, the entry itself is the link. The folder the walk starts in can sit under a linked folder.
-			const at = (above.length === 0 && firstLink(root, path)) || path
+			const at = (start && firstLink(root, path)) || path
 			problem(
 				at,
 				isFolder || at !== path
 					? 'this links to a folder outside the project; copy the folder in'
 					: 'this links to a file outside the project; copy the file in',
 			)
+		} else if (start && !isFolder) {
+			problem(path, `this is ${kind(stat)}, but canon reads a folder here; move or delete it`)
+		} else if (!isFolder && !stat.isFile()) {
+			// Reading a socket fails, and reading a named pipe can wait forever.
+			problem(path, `this is ${kind(stat)}, but canon reads a file here; move or delete it`)
 		} else if (!isFolder) {
-			found.push(path)
+			if (!seen.has(real)) found.push(path)
+			seen.add(real)
 		} else if (above.some((outer) => holds(real, outer))) {
 			problem(path, 'this symbolic link leads back to a folder that holds it, which makes a loop; delete it')
 		} else {
-			for (const name of readdirSync(full)) visit(posix.join(path, name), [...above, real])
+			for (const name of readdirSync(full).sort()) visit(posix.join(path, name), [...above, real])
 		}
 	}
-	visit(folder, [])
+	for (const folder of folders) visit(folder, [])
 	return found
 }
 
@@ -136,18 +156,17 @@ function load(root: string): { config?: Config; result?: Result; problems: Probl
 	const config = readConfig(configText, problems)
 	if (!config) return { problems }
 
-	const sources: string[] = []
+	const folders: string[] = []
 	for (const folder of config.sources) {
-		if (!existsSync(join(root, folder))) {
+		if (existsSync(join(root, folder))) folders.push(folder)
+		else
 			problems.push({ file: CONFIG_FILE, line: 1, message: `the sources folder "${folder}" does not exist` })
-			continue
-		}
-		sources.push(...filesIn(root, folder, '.md', problems))
 	}
+	const sources = filesIn(root, folders, '.md', problems)
 	// Every schema is read, so a broken one fails even when no source uses it.
 	// lstat, not exists, so a `schemas` link to nothing is walked and reported, not taken as no folder.
 	const hasSchemas = lstatSync(join(root, SCHEMAS), { throwIfNoEntry: false }) !== undefined
-	const schemaPaths = hasSchemas ? filesIn(root, SCHEMAS, '.json', problems) : []
+	const schemaPaths = filesIn(root, hasSchemas ? [SCHEMAS] : [], '.json', problems)
 	// A file or folder canon cannot read would give false problems in each file that uses it, so the check stops here.
 	if (problems.length > 0) return { config, problems: problems.sort(byPlace) }
 
@@ -312,8 +331,7 @@ function oldLock(root: string, out: string): LockTarget[] | string | undefined {
 	if (!stat) return undefined
 	// A named pipe reads like a file. Reading a socket or a device fails or never ends.
 	if (!stat.isFile() && !stat.isFIFO()) {
-		const kind = stat.isDirectory() ? 'a folder' : stat.isSocket() ? 'a socket' : 'a device'
-		return `${rel}: this is ${kind}, but canon writes a file here; move or delete it`
+		return `${rel}: this is ${kind(stat)}, but canon writes a file here; move or delete it`
 	}
 	const lock = readLock(readFileSync(join(root, rel), 'utf8'), rel)
 	return Array.isArray(lock) ? lock : say(lock)

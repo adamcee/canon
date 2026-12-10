@@ -57,9 +57,9 @@ function clean(args: string[], run: Run): Run {
 	return { code: run.code, stdout: tidy(run.stdout), stderr: tidy(run.stderr) }
 }
 
-/** Runs `node src/cli.ts` with these arguments and waits for it. */
+/** Runs `node src/cli.ts` with these arguments and waits for it. A run that hangs is stopped, so its test fails. */
 export function canon(...args: string[]): Run {
-	const run = spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8' })
+	const run = spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', timeout: 20_000 })
 	return clean(args, { code: run.status, stdout: run.stdout, stderr: run.stderr })
 }
 
