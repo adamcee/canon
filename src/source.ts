@@ -2,13 +2,19 @@
 // and sections sit. It only finds positions; it never rewrites text.
 import type { Nodes } from 'mdast'
 import { fromMarkdown } from 'mdast-util-from-markdown'
-import { parse as parseYaml, YAMLParseError } from 'yaml'
+import { isMap, isScalar, LineCounter, parseDocument } from 'yaml'
 
 export interface Problem {
 	file: string
 	line: number
 	message: string
 }
+
+/** Orders problems by file, then by line number, then by message. */
+export const byPlace = (a: Problem, b: Problem): number =>
+	(a.file < b.file ? -1 : a.file > b.file ? 1 : 0) ||
+	a.line - b.line ||
+	(a.message < b.message ? -1 : a.message > b.message ? 1 : 0)
 
 /** A heading and the body lines (0-based, inclusive) of its section, from the heading line on. */
 export interface Section {
@@ -25,10 +31,11 @@ export interface Include {
 export interface Source {
 	path: string
 	id: string
+	/** The file's text as read, for its hash. */
 	text: string
 	/** Header lines as written, `---` lines included. Empty when the file has no header. */
 	header: string[]
-	/** Body lines, each with its line ending. */
+	/** Body lines, each ending in `\n` but the last, which may have no line ending. */
 	lines: string[]
 	/** Includes, by body line. */
 	includes: Map<number, Include>
@@ -49,8 +56,12 @@ export const INCLUDE = /^<!--[ \t]*canon-include[ \t]*:[ \t]*([\w./-]+)(?:#((?:(
 /** Each `<!--` and the first word after it, with the `:` that ends it, which may follow a space. */
 const COMMENT_WORD = /<!--\s*([^\s:]*)[ \t]*(:?)/g
 
-/** Splits text into lines and keeps each line's ending, so joining them gives the text back. */
-export const splitLines = (text: string): string[] => (text === '' ? [] : text.split(/(?<=\n)/))
+/**
+ * Splits text into lines, each ending in `\n`. A CRLF or a lone CR ends a line too, as in Markdown, and
+ * becomes `\n`, so a target never mixes line endings.
+ */
+const splitLines = (text: string): string[] =>
+	text === '' ? [] : text.replace(/\r\n?/g, '\n').split(/(?<=\n)/)
 
 export function parseSource(path: string, text: string, problems: Problem[]): Source {
 	const all = splitLines(text)
@@ -70,7 +81,8 @@ export function parseSource(path: string, text: string, problems: Problem[]): So
 }
 
 function splitHeader(lines: string[]): string[] {
-	if (lines[0]?.trimEnd() !== '---') return []
+	// A byte-order mark may come before the header. It stays in the line, so the target keeps it.
+	if (lines[0]?.replace(/^\uFEFF/, '').trimEnd() !== '---') return []
 	const close = lines.findIndex((line, i) => i > 0 && line.trimEnd() === '---')
 	return close > 0 ? lines.slice(0, close + 1) : []
 }
@@ -82,21 +94,30 @@ function readHeader(source: Source, problems: Problem[]): void {
 	const problem = (line: number, message: string) => {
 		problems.push({ file: path, line, message })
 	}
-	let data: unknown
-	try {
-		data = parseYaml(header.slice(1, -1).join('')) ?? {}
-	} catch (error) {
+	const yaml = header.slice(1, -1).join('')
+	const counter = new LineCounter()
+	const doc = parseDocument(yaml, { lineCounter: counter })
+	const [error] = doc.errors
+	if (error) {
 		// The YAML starts on the file's second line, after the opening `---`.
-		const line = error instanceof YAMLParseError ? (error.linePos?.[0].line ?? 0) + 1 : 1
-		const reason = String((error as Error).message).split(' at line')[0]
+		const line = (error.linePos?.[0].line ?? 0) + 1
+		const reason = error.message.split(' at line')[0]
 		problem(line, `the header is not valid YAML (${reason[0].toLowerCase()}${reason.slice(1)}); fix it`)
 		return
 	}
+	const data: unknown = doc.toJS() ?? {}
 	if (typeof data !== 'object' || Array.isArray(data)) {
 		problem(1, 'the header is not a list of `key: value` lines; fix its YAML')
 		return
 	}
-	const lineOf = (key: string) => header.findIndex((line) => line.startsWith(`${key}:`)) + 1 || 1
+	const pairs = isMap(doc.contents) ? doc.contents.items : []
+	const pair = (key: string) => pairs.find((item) => isScalar(item.key) && String(item.key.value) === key)
+	// The line of the key itself, which may be quoted or inside `{...}`.
+	const lineOf = (key: string) => {
+		const name = pair(key)?.key
+		return isScalar(name) && name.range ? counter.linePos(name.range[0]).line + 1 : 1
+	}
+	const generalId = 'write the id as `canon-id: name`, using letters, digits, ".", "-", "_" and "/"'
 	for (const [key, value] of Object.entries(data as object)) {
 		if (!key.startsWith('canon-')) continue
 		if (key === 'canon-type') {
@@ -108,10 +129,15 @@ function readHeader(source: Source, problems: Problem[]): void {
 			source.id = value
 		} else if (typeof value === 'number' || typeof value === 'boolean') {
 			// YAML reads `42` or `true` as a value that is not text; quotes keep it as written.
-			const written = header[lineOf(key) - 1].slice(`${key}:`.length).trim()
-			problem(lineOf(key), `write the id in quotes, as in \`canon-id: "${written}"\``)
+			// The hint quotes the value's own text, without a comment after it, when that makes a good id.
+			const node = pair(key)?.value
+			const written = isScalar(node) && node.range ? yaml.slice(node.range[0], node.range[1]) : ''
+			problem(
+				lineOf(key),
+				ID.test(written) ? `write the id in quotes, as in \`canon-id: "${written}"\`` : generalId,
+			)
 		} else {
-			problem(lineOf(key), 'write the id as `canon-id: name`, using letters, digits, ".", "-", "_" and "/"')
+			problem(lineOf(key), generalId)
 		}
 	}
 }
@@ -183,9 +209,7 @@ function readBody(source: Source, problems: Problem[]): void {
 				// The heading's text exactly as written, markup included. A setext heading
 				// can run over lines; a space joins them, as an include fits on one line.
 				heading:
-					start && end
-						? body.slice(start.start.offset, end.end.offset).replace(/[ \t]*\r?\n[ \t]*/g, ' ')
-						: '',
+					start && end ? body.slice(start.start.offset, end.end.offset).replace(/[ \t]*\n[ \t]*/g, ' ') : '',
 				first: node.position!.start.line - 1,
 				last: next ? next.position!.start.line - 2 : lines.length - 1,
 			}

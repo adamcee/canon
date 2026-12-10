@@ -119,7 +119,7 @@ test('check reads the schemas in schemas/ and its subfolders', () => {
 		code: 1,
 		stdout: '',
 		stderr:
-			'shared/rules.md:2: no type `rule`: there is no schemas/rule.json; create it, or check the spelling\ncanon: 1 problem(s); nothing written\n',
+			'shared/rules.md:2: no type `rule`: there is no schemas/rule.json; create it, or check the spelling\ncanon: 1 problem(s)\n',
 	})
 })
 
@@ -145,5 +145,262 @@ test('the typed example passes the check', () => {
 		code: 0,
 		stdout: 'canon: 1 target(s), no problems\n',
 		stderr: '',
+	})
+})
+
+describe('the command line reads its arguments', () => {
+	const usage = canon().stdout
+
+	test('`--help` after a command prints the usage, and is not read as the project folder', () => {
+		expect(canon('check', '--help')).toEqual({ code: 0, stdout: usage, stderr: '' })
+	})
+
+	test('an option canon does not know prints the usage and fails', () => {
+		expect(canon('check', '--quiet')).toEqual({ code: 1, stdout: usage, stderr: '' })
+	})
+
+	test('a second project folder prints the usage and fails', () => {
+		expect(canon('check', 'one', 'two')).toEqual({ code: 1, stdout: usage, stderr: '' })
+	})
+})
+
+describe('check and status never say "nothing written", as they never write', () => {
+	const broken = () =>
+		project({
+			'canon.yaml': config,
+			'agents/reviewer.md': '<!-- canon-include: nowhere -->\n',
+			'shared/rules.md': 'Rule.\n',
+		})
+	const problem = 'agents/reviewer.md:1: no file has the id "nowhere"; check the spelling\n'
+
+	test('check', () => {
+		expect(canon('check', broken())).toEqual({
+			code: 1,
+			stdout: '',
+			stderr: `${problem}canon: 1 problem(s)\n`,
+		})
+	})
+
+	test('status', () => {
+		expect(canon('status', broken())).toEqual({
+			code: 1,
+			stdout: '',
+			stderr: `${problem}canon: 1 problem(s)\n`,
+		})
+	})
+
+	test('tangle says it', () => {
+		expect(canon('tangle', broken())).toEqual({
+			code: 1,
+			stdout: '',
+			stderr: `${problem}canon: 1 problem(s); nothing written\n`,
+		})
+	})
+})
+
+test('problems found while reading files sort by line with the problems the build finds', () => {
+	const root = project({
+		'canon.yaml': config,
+		'agents/reviewer.md': 'Text.\n',
+		'shared/latin.md': Buffer.from(
+			`A.\n\n<!-- canon-include: nowhere -->\n${'x\n'.repeat(8)}Caf\xe9\n`,
+			'latin1',
+		),
+	})
+	expect(canon('check', root)).toEqual({
+		code: 1,
+		stdout: '',
+		stderr: [
+			'shared/latin.md:3: no file has the id "nowhere"; check the spelling\n',
+			'shared/latin.md:12: this file is not valid UTF-8; canon reads UTF-8 only, so convert the file to UTF-8\n',
+			'canon: 2 problem(s)\n',
+		].join(''),
+	})
+})
+
+describe('a mistake in canon.yaml stops tangle, and nothing is written', () => {
+	test.each([
+		['no canon.yaml', undefined, 'no canon.yaml in <project>; create one'],
+		['YAML that does not parse', 'canon: [1\n', 'this is not valid YAML'],
+		['a list instead of keys', '- canon\n', 'write the config as `key: value` lines'],
+		[
+			'an unknown key',
+			`${config}outt: x\n`,
+			'unknown key "outt"; the keys are canon, sources, targets, out and lineEnding',
+		],
+		[
+			'a format version that is not 1',
+			config.replace('canon: 1', 'canon: 2'),
+			'set `canon: 1`, the version of this format',
+		],
+		['no sources', config.replace('sources: [agents, shared]\n', ''), 'set `sources` to a list of folders'],
+		['an empty sources list', config.replace('[agents, shared]', '[]'), 'set `sources` to a list of folders'],
+		[
+			'targets that are not a list',
+			config.replace('["agents/*.md"]', '"agents/*.md"'),
+			'set `targets` to a list of patterns, such as "agents/*.md"',
+		],
+		['no out', config.replace('out: dist\n', ''), 'set `out` to the output folder'],
+		[
+			'a line ending that is not lf or crlf',
+			`${config}lineEnding: cr\n`,
+			'set `lineEnding` to lf or crlf, or leave it out for lf',
+		],
+		[
+			'a sources folder outside the project',
+			config.replace('[agents, shared]', '[agents, ../shared]'),
+			'write every `sources` folder as a path inside the project, with "/" between folders',
+		],
+		[
+			'out inside a sources folder',
+			config.replace('out: dist', 'out: agents/dist'),
+			'`out` must be a folder of its own, outside every `sources` folder',
+		],
+		[
+			'out as the project folder',
+			config.replace('out: dist', 'out: .'),
+			'`out` must be a folder of its own, outside every `sources` folder',
+		],
+		[
+			'a sources folder that does not exist',
+			config.replace('[agents, shared]', '[agents, shared, nowhere]'),
+			'the sources folder "nowhere" does not exist',
+		],
+		[
+			'a target pattern that matches no file',
+			config.replace('["agents/*.md"]', '["agents/*.md", "skills/*.md"]'),
+			'the target pattern "skills/*.md" matches no source file',
+		],
+	])('%s', (_, yaml, message) => {
+		const root = project({ 'agents/reviewer.md': 'Text.\n', 'shared/rules.md': 'Rule.\n' })
+		if (yaml !== undefined) writeFileSync(join(root, 'canon.yaml'), yaml)
+		const before = readdirSync(root).sort()
+		expect(canon('tangle', root)).toEqual({
+			code: 1,
+			stdout: '',
+			stderr: `canon.yaml:1: ${message}\ncanon: 1 problem(s); nothing written\n`,
+		})
+		expect(readdirSync(root).sort()).toEqual(before)
+	})
+})
+
+describe('line endings', () => {
+	test('`lineEnding: crlf` writes every target with CRLF, and status then reports it current', () => {
+		const root = project({
+			'canon.yaml': `${config}lineEnding: crlf\n`,
+			'agents/reviewer.md': 'Intro.\n\n<!-- canon-include: shared/rules -->\n',
+			'shared/rules.md': 'Be kind.\r\nBe brief.\n',
+		})
+		expect(canon('tangle', root).code).toBe(0)
+		expect(readFileSync(join(root, 'dist/agents/reviewer.md'), 'utf8')).toBe(
+			'Intro.\r\n\r\nBe kind.\r\nBe brief.\r\n',
+		)
+		expect(canon('status', root)).toEqual({
+			code: 0,
+			stdout: 'current         agents/reviewer.md\n',
+			stderr: '',
+		})
+	})
+
+	test('a file with CR-only line endings is checked and built with LF, with no crash', () => {
+		const root = project({
+			'canon.yaml': config,
+			'agents/reviewer.md': 'Text.\r<!-- a comment -->\r',
+			'shared/rules.md': 'Rule.\n',
+		})
+		expect(canon('check', root)).toEqual({ code: 0, stdout: 'canon: 1 target(s), no problems\n', stderr: '' })
+		expect(canon('tangle', root).code).toBe(0)
+		expect(readFileSync(join(root, 'dist/agents/reviewer.md'), 'utf8')).toBe('Text.\n<!-- a comment -->\n')
+	})
+})
+
+describe('symbolic links in sources and schemas', () => {
+	/** A project with a link at `path` that points to `to`. */
+	const linked = (files: Record<string, string>, path: string, to: string) => {
+		const root = project({ 'canon.yaml': config, 'agents/reviewer.md': 'Text.\n', ...files })
+		mkdirSync(join(root, path, '..'), { recursive: true })
+		symlinkSync(to, join(root, path))
+		return root
+	}
+
+	test('a link to a file inside the project is followed', () => {
+		const root = linked({ 'shared/rules.md': 'Rule.\n' }, 'agents/alias.md', '../shared/rules.md')
+		expect(canon('tangle', root)).toEqual({
+			code: 0,
+			stdout: 'canon: wrote 2 target(s) and canon.lock.json to dist/\n',
+			stderr: '',
+		})
+		expect(readFileSync(join(root, 'dist/agents/alias.md'), 'utf8')).toBe('Rule.\n')
+	})
+
+	test('a source that links out of the project fails, with no second message from the file that includes it', () => {
+		const outside = tempFolder('canon-outside-')
+		writeFileSync(join(outside, 'rules.md'), 'Rule.\n')
+		const root = linked(
+			{ 'agents/reviewer.md': '<!-- canon-include: shared/rules -->\n' },
+			'shared/rules.md',
+			join(outside, 'rules.md'),
+		)
+		expect(canon('check', root)).toEqual({
+			code: 1,
+			stdout: '',
+			stderr:
+				'shared/rules.md:1: this links to a file outside the project; copy the file in\ncanon: 1 problem(s)\n',
+		})
+	})
+
+	const typed = { 'shared/rules.md': 'Rule.\n', 'agents/reviewer.md': '---\ncanon-type: skill\n---\nText.\n' }
+
+	test('a schemas folder that links out of the project fails, with no second message from the typed file', () => {
+		const outside = tempFolder('canon-outside-')
+		writeFileSync(join(outside, 'skill.json'), '{}')
+		const root = linked(typed, 'schemas', outside)
+		expect(canon('check', root)).toEqual({
+			code: 1,
+			stdout: '',
+			stderr:
+				'schemas:1: this links to a folder outside the project; copy the folder in\ncanon: 1 problem(s)\n',
+		})
+	})
+
+	test('a schema file that links out of the project fails, with no second message from the typed file', () => {
+		const outside = tempFolder('canon-outside-')
+		writeFileSync(join(outside, 'skill.json'), '{}')
+		const root = linked(typed, 'schemas/skill.json', join(outside, 'skill.json'))
+		expect(canon('check', root)).toEqual({
+			code: 1,
+			stdout: '',
+			stderr:
+				'schemas/skill.json:1: this links to a file outside the project; copy the file in\ncanon: 1 problem(s)\n',
+		})
+	})
+
+	test('a link back to a folder that holds it fails, and canon does not follow it', () => {
+		const root = linked({ 'shared/rules.md': 'Rule.\n' }, 'agents/up', '..')
+		expect(canon('check', root)).toEqual({
+			code: 1,
+			stdout: '',
+			stderr:
+				'agents/up:1: this symbolic link leads back to a folder that holds it, which makes a loop; delete it\ncanon: 1 problem(s)\n',
+		})
+	})
+
+	test('a link to itself fails', () => {
+		const root = linked({ 'shared/rules.md': 'Rule.\n' }, 'agents/self.md', 'self.md')
+		expect(canon('check', root)).toEqual({
+			code: 1,
+			stdout: '',
+			stderr: 'agents/self.md:1: this symbolic link leads back to itself; delete it\ncanon: 1 problem(s)\n',
+		})
+	})
+
+	test('a link to no file fails', () => {
+		const root = linked({ 'shared/rules.md': 'Rule.\n' }, 'agents/gone.md', 'nowhere.md')
+		expect(canon('check', root)).toEqual({
+			code: 1,
+			stdout: '',
+			stderr:
+				'agents/gone.md:1: this symbolic link points to no file; fix it or delete it\ncanon: 1 problem(s)\n',
+		})
 	})
 })

@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'vitest'
 import { type Config, tangle } from '../src/tangle.ts'
 
-const config: Config = { sources: ['src'], targets: ['src/*.md'], out: 'dist' }
+const config: Config = { sources: ['src'], targets: ['src/*.md'], out: 'dist', lineEnding: 'lf' }
 const messages = (files: Record<string, string>, schemas: Record<string, string> = {}) =>
 	tangle(config, new Map(Object.entries(files)), new Map(Object.entries(schemas))).problems.map(
 		(p) => `${p.file}:${p.line}: ${p.message}`,
