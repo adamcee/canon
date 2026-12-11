@@ -9,6 +9,8 @@ import { closest, type Problem, type Source } from './source.ts'
 export const SCHEMAS = 'schemas'
 
 const DRAFT = 'https://json-schema.org/draft/2020-12/schema'
+/** The schema keyword that lists the `##` sections each file of the type must have. */
+const SECTIONS = 'x-canon-sections'
 
 /**
  * Compiles every schema file, then checks the header of each typed source against its type.
@@ -37,7 +39,48 @@ export function checkTypes(
 		const path = `schemas/${name}.json`
 		// A schema that did not compile already has its own problem.
 		const check = checks.get(path)
-		if (check) checkHeader(source, path, check, keyNames(path, parsed), problems)
+		if (!check) continue
+		checkHeader(source, path, check, keyNames(path, parsed), problems)
+		const schema = parsed.get(path)
+		const sections =
+			typeof schema === 'object' && schema !== null
+				? (schema as Record<string, unknown>)[SECTIONS]
+				: undefined
+		if (sections) checkSections(source, sections as string[], problems)
+	}
+}
+
+/**
+ * Checks the body of a file whose type lists sections: one `#` title, first; each listed `##` section
+ * once; and text under each listed section.
+ */
+function checkSections(source: Source, required: string[], problems: Problem[]): void {
+	const type = source.type!.name
+	const problem = (bodyLine: number, message: string) =>
+		problems.push({ file: source.path, line: source.header.length + bodyLine + 1, message })
+	const show = (section: { depth: number; heading: string }) =>
+		`\`${'#'.repeat(section.depth)} ${section.heading}\``
+
+	const titles = source.sections.filter((section) => section.depth === 1)
+	const [first] = source.sections
+	if (titles.length === 0) problem(0, `the ${type} file has no title; start its text with one \`# \` heading`)
+	else if (first !== titles[0])
+		problem(first.first, `${show(first)} comes before the title; put the \`# \` heading first`)
+	for (const title of titles.slice(1)) {
+		problem(title.first, `${show(title)} is a second title; a ${type} file has one \`# \` heading`)
+	}
+
+	for (const heading of required) {
+		const found = source.sections.filter((section) => section.depth === 2 && section.heading === heading)
+		if (found.length === 0) {
+			problem(titles[0]?.first ?? 0, `the ${type} file has no \`## ${heading}\` section; add one`)
+		}
+		for (const extra of found.slice(1)) {
+			problem(extra.first, `${show(extra)} appears twice; a ${type} file has one`)
+		}
+		for (const section of found) {
+			if (section.empty) problem(section.first, `${show(section)} is empty; write its text under the heading`)
+		}
 	}
 }
 
@@ -168,6 +211,8 @@ function compileSchemas(
 			continue
 		}
 		const ajv = new Ajv2020({ allErrors: true, strictTypes: false, strictTuples: false })
+		// canon reads this keyword itself; ajv only checks that it is a list of heading texts.
+		ajv.addKeyword({ keyword: SECTIONS, metaSchema: { type: 'array', items: { type: 'string' } } })
 		try {
 			for (const [other, schema] of schemas) {
 				try {
@@ -181,6 +226,17 @@ function compileSchemas(
 			const reason = error instanceof Error ? error.message : String(error)
 			failed.set(path, `this schema is not valid (${reason}); fix it`)
 		}
+	}
+
+	// A type takes no sections from a schema it refers to, so a list there would be dropped with no message.
+	// Only a whole schema that checks the same header as the type counts; one used for a single key does not.
+	const lists = (schema: unknown) => typeof schema === 'object' && schema !== null && SECTIONS in schema
+	for (const path of checks.keys()) {
+		if (!/^schemas\/[^/]+\.json$/.test(path) || lists(schemas.get(path))) continue
+		const from = [...sameValue(path, schemas)].sort().find((other) => lists(schemas.get(other)))
+		if (!from) continue
+		checks.delete(path)
+		failed.set(path, `this schema takes no sections from ${from}; copy its \`${SECTIONS}\` list here`)
 	}
 
 	// A file that refers to a broken file fails too. Only the broken file is named, unless the two refer
@@ -222,8 +278,13 @@ function parse(
 		return `canon reads JSON Schema 2020-12; set \`$schema\` to ${DRAFT}`
 	}
 	let mistake: string | undefined
+	// Sections are read only from the root of a type's own schema, so the keyword anywhere else would do nothing.
+	const isType = /^schemas\/[^/]+\.json$/.test(path)
 	walk(schema, (node) => {
 		if ('$id' in node) mistake ??= 'remove `$id`; canon names schemas by their path'
+		if (SECTIONS in node && (node !== schema || !isType)) {
+			mistake ??= `move \`${SECTIONS}\` to the top of the type's own schema in schemas/; canon reads it only there`
+		}
 		if (typeof node.$ref === 'string' && !paths.has(refFile(path, node.$ref) ?? '')) {
 			mistake ??= 'copy the schema into schemas/ and refer to it by path'
 		}
@@ -291,6 +352,26 @@ function pointer(schema: unknown, ref: string): unknown {
 		node = typeof node === 'object' && node !== null ? (node as Record<string, unknown>)[key] : undefined
 	}
 	return node
+}
+
+/**
+ * Every schema file that checks, as a whole, the same value as the file at `path`: one named by a
+ * `$ref` at its root or in `allOf`, `if` and the like there, and so on from that file.
+ */
+function sameValue(path: string, schemas: Map<string, unknown>): Set<string> {
+	const found = new Set<string>()
+	const visit = (file: string, node: unknown): void => {
+		if (typeof node !== 'object' || node === null) return
+		const { $ref, ...rest } = node as Record<string, unknown>
+		const target = typeof $ref === 'string' && !$ref.includes('#/') ? refFile(file, $ref) : undefined
+		if (target !== undefined && target !== file && !found.has(target)) {
+			found.add(target)
+			visit(target, schemas.get(target))
+		}
+		for (const key of IN_PLACE) for (const child of [rest[key]].flat()) visit(file, child)
+	}
+	visit(path, schemas.get(path))
+	return found
 }
 
 /** Every schema file that the file at `from` reaches by `$ref`, at any depth, itself not included unless by a cycle. */

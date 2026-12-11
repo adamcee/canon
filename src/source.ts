@@ -19,8 +19,12 @@ export const byPlace = (a: Problem, b: Problem): number =>
 /** A heading and the body lines (0-based, inclusive) of its section, from the heading line on. */
 export interface Section {
 	heading: string
+	/** 1 for `#`, 2 for `##` and so on. */
+	depth: number
 	first: number
 	last: number
+	/** True when only headings, or nothing, sit under the heading, its subsections included. */
+	empty: boolean
 }
 
 export interface Include {
@@ -217,19 +221,31 @@ function readBody(source: Source, problems: Problem[]): void {
 	source.sections = headings
 		.map((node, i) => {
 			const next = headings.slice(i + 1).find((later) => later.depth <= node.depth)
+			const under = root.children.slice(
+				root.children.indexOf(node) + 1,
+				next ? root.children.indexOf(next) : undefined,
+			)
 			const [start, end] = [node.children[0]?.position, node.children.at(-1)?.position]
 			return {
 				// The heading's text exactly as written, markup included. A setext heading
 				// can run over lines; a space joins them, as an include fits on one line.
 				heading:
 					start && end ? body.slice(start.start.offset, end.end.offset).replace(/[ \t]*\n[ \t]*/g, ' ') : '',
+				depth: node.depth,
 				first: node.position!.start.line - 1,
 				last: next ? next.position!.start.line - 2 : lines.length - 1,
+				empty: under.every((child) => child.type === 'heading' || isComment(child)),
 			}
 		})
 		// An empty heading can still end a section, but no include can name it.
 		.filter((section) => section.heading !== '')
 }
+
+/** An HTML block of comments only, such as a placeholder in a template. An include brings in text, so it is not one. */
+const isComment = (node: Nodes): boolean =>
+	node.type === 'html' &&
+	!INCLUDE.test(node.value.trim()) &&
+	node.value.replace(/<!--[\s\S]*?-->/g, '').trim() === ''
 
 /** The known name closest to `name`, when one is only a typo or two away. */
 export function closest(name: string, known: Iterable<string>): string | undefined {

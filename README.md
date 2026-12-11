@@ -220,6 +220,33 @@ requires a `description`:
 
 [`examples/typed-skill`](examples/typed-skill) holds one skill file and these two schemas.
 
+#### Sections
+
+A type can also name the `##` sections its files must have. List their heading texts under
+`x-canon-sections` at the top of the type's schema:
+
+```json
+{
+  "type": "object",
+  "x-canon-sections": ["Prompt", "Answer"]
+}
+```
+
+`canon check` then checks the text of every file of that type:
+
+- **One title:** the file has exactly one `#` heading, and it comes before every other heading.
+- **Each listed section once:** each listed heading appears as a `##` heading exactly once.
+- **No empty section:** each listed section has text under it before the next `##` or `#` heading. Text
+  under a `###` heading inside it counts.
+
+Order is not checked, and `##` headings the type does not list are allowed. A heading inside a code block,
+a list item or a block quote is not a heading. A section that holds only an HTML comment is empty; one that
+holds an include is not. A type with no `x-canon-sections` checks only the header.
+
+A type does not take sections from a schema it `$ref`s; each type lists its own. So `x-canon-sections`
+anywhere but the top of a type's schema fails the check. So does a type with no list whose top-level
+`$ref`, or one in `allOf` and the like, names a schema that has one. A `$ref` for a single key is fine.
+
 ## Commands
 
 | Command | What it does |
@@ -331,5 +358,5 @@ npm run format   # apply lint and format fixes
 ```
 
 The code is six files in [`src`](src): `source.ts` reads one file, `expand.ts` replaces includes,
-`types.ts` checks headers against their types, `tangle.ts` builds targets, `lock.ts` writes and reads the
+`types.ts` checks headers and sections against their types, `tangle.ts` builds targets, `lock.ts` writes and reads the
 lock and compares a build with the output folder, and `cli.ts` is the only part that touches the disk.
