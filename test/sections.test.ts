@@ -6,7 +6,11 @@ const config = 'canon: 1\nsources: [agents, shared]\ntargets: ["agents/*.md"]\no
 const header = '---\ncanon-type: problem\n---\n'
 
 /** Runs `canon check` on a project with one problem file, whose body is `body`. */
-const check = (body: string, schema = '{ "x-canon-sections": ["Prompt", "Answer"] }') =>
+const check = (
+	body: string,
+	schema = '{ "x-canon-sections": ["Prompt", "Answer"] }',
+	others: Record<string, string> = {},
+) =>
 	canon(
 		'check',
 		project({
@@ -14,6 +18,7 @@ const check = (body: string, schema = '{ "x-canon-sections": ["Prompt", "Answer"
 			'agents/reviewer.md': 'Text.\n',
 			'shared/problem.md': header + body,
 			'schemas/problem.json': schema,
+			...others,
 		}),
 	)
 
@@ -63,6 +68,20 @@ describe('each listed section appears once, with text under it', () => {
 		)
 	})
 
+	test('a section with only a comment under it fails', () => {
+		expect(check('# Sums\n\n## Prompt\n\n<!-- write the prompt here -->\n\n## Answer\n\n5\n')).toEqual(
+			fails('6: `## Prompt` is empty; write its text under the heading'),
+		)
+	})
+
+	test('a section whose only line is an include passes', () => {
+		expect(
+			check('# Sums\n\n## Prompt\n\n<!-- canon-include: shared/prompt -->\n\n## Answer\n\n5\n', undefined, {
+				'shared/prompt.md': 'Add 2 and 3.\n',
+			}),
+		).toEqual(passes)
+	})
+
 	test('a section whose only text is in a subsection passes', () => {
 		expect(check('# Sums\n\n## Prompt\n\n### Part one\n\nAdd 2 and 3.\n\n## Answer\n\n5\n')).toEqual(passes)
 	})
@@ -81,6 +100,51 @@ describe('each listed section appears once, with text under it', () => {
 describe('the schema lists the sections', () => {
 	test('a type that lists no sections checks nothing in the body', () => {
 		expect(check('## Prompt\n\n# One\n\n# Two\n', '{}')).toEqual(passes)
+	})
+
+	const misplaced = (file: string) => ({
+		code: 1,
+		stdout: '',
+		stderr: `${file}:1: move \`x-canon-sections\` to the top of the type's own schema in schemas/; canon reads it only there\ncanon: 1 problem(s)\n`,
+	})
+
+	test('a list below the root of the schema fails on the schema', () => {
+		expect(check('Add 2 and 3.\n', '{ "allOf": [{ "x-canon-sections": ["Prompt"] }] }')).toEqual(
+			misplaced('schemas/problem.json'),
+		)
+	})
+
+	test('a list in a schema the type refers to with `$ref` fails on that schema', () => {
+		expect(
+			check('Add 2 and 3.\n', '{ "$ref": "shared/base.json" }', {
+				'schemas/shared/base.json': '{ "x-canon-sections": ["Prompt"] }',
+			}),
+		).toEqual(misplaced('schemas/shared/base.json'))
+	})
+
+	test('a type that takes its header from another type with a list, and has no list of its own, fails', () => {
+		expect(
+			check('Add 2 and 3.\n', '{ "$ref": "base.json" }', {
+				'schemas/base.json': '{ "x-canon-sections": ["Prompt"] }',
+			}),
+		).toEqual({
+			code: 1,
+			stdout: '',
+			stderr:
+				'schemas/problem.json:1: this schema takes no sections from schemas/base.json; copy its `x-canon-sections` list here\ncanon: 1 problem(s)\n',
+		})
+	})
+
+	test('a type with its own list uses only its own, not the list of a type it refers to', () => {
+		expect(
+			check(
+				'# Sums\n\n## Prompt\n\nAdd 2 and 3.\n',
+				'{ "$ref": "base.json", "x-canon-sections": ["Prompt"] }',
+				{
+					'schemas/base.json': '{ "x-canon-sections": ["Answer"] }',
+				},
+			),
+		).toEqual(passes)
 	})
 
 	test('a list that is not heading texts fails on the schema', () => {

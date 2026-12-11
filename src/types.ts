@@ -228,6 +228,16 @@ function compileSchemas(
 		}
 	}
 
+	// A type takes no sections from a schema it refers to, so a list there would be dropped with no message.
+	const lists = (schema: unknown) => typeof schema === 'object' && schema !== null && SECTIONS in schema
+	for (const path of checks.keys()) {
+		if (lists(schemas.get(path))) continue
+		const from = [...reach(path, schemas)].sort().find((other) => lists(schemas.get(other)))
+		if (!from) continue
+		checks.delete(path)
+		failed.set(path, `this schema takes no sections from ${from}; copy its \`${SECTIONS}\` list here`)
+	}
+
 	// A file that refers to a broken file fails too. Only the broken file is named, unless the two refer
 	// to each other.
 	for (const [path, message] of failed) {
@@ -267,8 +277,13 @@ function parse(
 		return `canon reads JSON Schema 2020-12; set \`$schema\` to ${DRAFT}`
 	}
 	let mistake: string | undefined
+	// Sections are read only from the root of a type's own schema, so the keyword anywhere else would do nothing.
+	const isType = /^schemas\/[^/]+\.json$/.test(path)
 	walk(schema, (node) => {
 		if ('$id' in node) mistake ??= 'remove `$id`; canon names schemas by their path'
+		if (SECTIONS in node && (node !== schema || !isType)) {
+			mistake ??= `move \`${SECTIONS}\` to the top of the type's own schema in schemas/; canon reads it only there`
+		}
 		if (typeof node.$ref === 'string' && !paths.has(refFile(path, node.$ref) ?? '')) {
 			mistake ??= 'copy the schema into schemas/ and refer to it by path'
 		}

@@ -240,7 +240,12 @@ A type can also name the `##` sections its files must have. List their heading t
   under a `###` heading inside it counts.
 
 Order is not checked, and `##` headings the type does not list are allowed. A heading inside a code block,
-a list item or a block quote is not a heading. A type with no `x-canon-sections` checks only the header.
+a list item or a block quote is not a heading. A section that holds only an HTML comment is empty; one that
+holds an include is not. A type with no `x-canon-sections` checks only the header.
+
+A type does not take sections from a schema it `$ref`s; each type lists its own. So `x-canon-sections`
+anywhere but the top of a type's schema fails the check, and so does a type with no list that refers to a
+schema that has one.
 
 ## Commands
 
