@@ -135,6 +135,36 @@ describe('the schema lists the sections', () => {
 		})
 	})
 
+	test('a type that uses a type with a list for one header key passes', () => {
+		expect(
+			check('Add 2 and 3.\n', '{ "properties": { "related": { "$ref": "base.json" } } }', {
+				'schemas/base.json': '{ "x-canon-sections": ["Prompt"] }',
+			}),
+		).toEqual(passes)
+	})
+
+	test('a type that takes a list from `allOf` at its root fails', () => {
+		expect(
+			check('Add 2 and 3.\n', '{ "allOf": [{ "$ref": "base.json" }] }', {
+				'schemas/base.json': '{ "x-canon-sections": ["Prompt"] }',
+			}),
+		).toEqual({
+			code: 1,
+			stdout: '',
+			stderr:
+				'schemas/problem.json:1: this schema takes no sections from schemas/base.json; copy its `x-canon-sections` list here\ncanon: 1 problem(s)\n',
+		})
+	})
+
+	test('a shared schema that refers to a type with a list passes', () => {
+		expect(
+			check('Add 2 and 3.\n', '{}', {
+				'schemas/shared/h.json': '{ "$ref": "../base.json" }',
+				'schemas/base.json': '{ "x-canon-sections": ["Prompt"] }',
+			}),
+		).toEqual(passes)
+	})
+
 	test('a type with its own list uses only its own, not the list of a type it refers to', () => {
 		expect(
 			check(

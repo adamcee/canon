@@ -229,10 +229,11 @@ function compileSchemas(
 	}
 
 	// A type takes no sections from a schema it refers to, so a list there would be dropped with no message.
+	// Only a whole schema that checks the same header as the type counts; one used for a single key does not.
 	const lists = (schema: unknown) => typeof schema === 'object' && schema !== null && SECTIONS in schema
 	for (const path of checks.keys()) {
-		if (lists(schemas.get(path))) continue
-		const from = [...reach(path, schemas)].sort().find((other) => lists(schemas.get(other)))
+		if (!/^schemas\/[^/]+\.json$/.test(path) || lists(schemas.get(path))) continue
+		const from = [...sameValue(path, schemas)].sort().find((other) => lists(schemas.get(other)))
 		if (!from) continue
 		checks.delete(path)
 		failed.set(path, `this schema takes no sections from ${from}; copy its \`${SECTIONS}\` list here`)
@@ -351,6 +352,26 @@ function pointer(schema: unknown, ref: string): unknown {
 		node = typeof node === 'object' && node !== null ? (node as Record<string, unknown>)[key] : undefined
 	}
 	return node
+}
+
+/**
+ * Every schema file that checks, as a whole, the same value as the file at `path`: one named by a
+ * `$ref` at its root or in `allOf`, `if` and the like there, and so on from that file.
+ */
+function sameValue(path: string, schemas: Map<string, unknown>): Set<string> {
+	const found = new Set<string>()
+	const visit = (file: string, node: unknown): void => {
+		if (typeof node !== 'object' || node === null) return
+		const { $ref, ...rest } = node as Record<string, unknown>
+		const target = typeof $ref === 'string' && !$ref.includes('#/') ? refFile(file, $ref) : undefined
+		if (target !== undefined && target !== file && !found.has(target)) {
+			found.add(target)
+			visit(target, schemas.get(target))
+		}
+		for (const key of IN_PLACE) for (const child of [rest[key]].flat()) visit(file, child)
+	}
+	visit(path, schemas.get(path))
+	return found
 }
 
 /** Every schema file that the file at `from` reaches by `$ref`, at any depth, itself not included unless by a cycle. */

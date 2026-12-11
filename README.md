@@ -244,8 +244,8 @@ a list item or a block quote is not a heading. A section that holds only an HTML
 holds an include is not. A type with no `x-canon-sections` checks only the header.
 
 A type does not take sections from a schema it `$ref`s; each type lists its own. So `x-canon-sections`
-anywhere but the top of a type's schema fails the check, and so does a type with no list that refers to a
-schema that has one.
+anywhere but the top of a type's schema fails the check. So does a type with no list whose top-level
+`$ref`, or one in `allOf` and the like, names a schema that has one. A `$ref` for a single key is fine.
 
 ## Commands
 
