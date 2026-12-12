@@ -63,8 +63,15 @@ export function canon(...args: string[]): Run {
 	return clean(args, { code: run.status, stdout: run.stdout, stderr: run.stderr })
 }
 
-/** Starts `node src/cli.ts` with these arguments, so several runs can go at once. */
-export function start(args: string[], env: Record<string, string> = {}): Promise<Run> {
+/**
+ * Starts `node src/cli.ts` with these arguments, so several runs can go at once. `onStderr` gets the
+ * stderr so far each time more arrives, so a test can act on a message while the run goes on.
+ */
+export function start(
+	args: string[],
+	env: Record<string, string> = {},
+	onStderr?: (stderr: string) => void,
+): Promise<Run> {
 	const child = spawn(process.execPath, [CLI, ...args], { env: { ...process.env, ...env } })
 	let stdout = ''
 	let stderr = ''
@@ -73,6 +80,7 @@ export function start(args: string[], env: Record<string, string> = {}): Promise
 	})
 	child.stderr.on('data', (chunk) => {
 		stderr += chunk
+		onStderr?.(stderr)
 	})
 	return new Promise((resolve) => child.on('close', (code) => resolve(clean(args, { code, stdout, stderr }))))
 }
