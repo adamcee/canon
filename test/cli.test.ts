@@ -1,5 +1,14 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:net'
 import { basename, join } from 'node:path'
 import { describe, expect, onTestFinished, test } from 'vitest'
@@ -172,21 +181,44 @@ describe('the command line reads its arguments', () => {
 		expect(canon('check', '--help')).toEqual({ code: 0, stdout: usage, stderr: '' })
 	})
 
-	test('an option canon does not know prints the usage and fails', () => {
+	test('no arguments prints the usage and succeeds', () => {
+		expect(canon()).toEqual({ code: 0, stdout: usage, stderr: '' })
+	})
+
+	test('a command canon does not know prints the usage and exits with 2', () => {
+		expect(canon('frob')).toEqual({ code: 2, stdout: usage, stderr: '' })
+	})
+
+	test('an option canon does not know prints the usage and exits with 2', () => {
 		expect(canon('check', '--quiet')).toEqual({
-			code: 1,
+			code: 2,
 			stdout: usage,
 			stderr: 'canon: unknown option --quiet\n',
 		})
 	})
 
-	test('a second project folder prints the usage and fails', () => {
+	test('a second project folder prints the usage and exits with 2', () => {
 		expect(canon('check', 'one', 'two')).toEqual({
-			code: 1,
+			code: 2,
 			stdout: usage,
 			stderr: 'canon: give one project folder; "two" is a second one\n',
 		})
 	})
+})
+
+test('an error canon does not catch exits with 2 and asks for a bug report before the stack trace', () => {
+	const root = project({ 'canon.yaml': config, 'agents/a.md': 'A.\n', 'shared/locked/b.md': 'B.\n' })
+	// canon has no message for a folder it may not read, so the walk's error goes uncaught.
+	chmodSync(join(root, 'shared/locked'), 0o000)
+	onTestFinished(() => chmodSync(join(root, 'shared/locked'), 0o755))
+	const run = canon('check', root)
+	expect(run.code).toBe(2)
+	const [first, ...trace] = run.stderr.split('\n')
+	expect(first).toBe(
+		'canon: failed inside its own code; please report this bug, with the text below, at https://github.com/adamcee/canon/issues',
+	)
+	expect(trace.join('\n')).toContain('EACCES')
+	expect(trace.join('\n')).toMatch(/at \S+ \(.*cli\.ts:\d+:\d+\)/)
 })
 
 describe('check and status never say "nothing written", as they never write', () => {

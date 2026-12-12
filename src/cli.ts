@@ -501,7 +501,8 @@ function main(): number {
 	else if (rest.length > 0) console.error(`canon: give one project folder; "${rest[0]}" is a second one`)
 	if (!['check', 'tangle', 'status'].includes(command) || option || rest.length > 0) {
 		console.log(USAGE)
-		return command === undefined ? 0 : 1
+		// A mistake on the command line is not a problem in the user's files, so it gets its own status.
+		return command === undefined ? 0 : 2
 	}
 	const { config, result, problems } = load(root)
 	for (const p of problems) console.error(say(p))
@@ -536,4 +537,14 @@ function main(): number {
 	return settled && [...states.values()].every((state) => state === 'current') ? 0 : 1
 }
 
-process.exitCode = main()
+// An error canon does not catch is a bug in canon, not a problem in the user's files. It exits with 2,
+// so a script can tell the two apart, and the stack trace goes with it for the bug report.
+try {
+	process.exitCode = main()
+} catch (error) {
+	console.error(
+		'canon: failed inside its own code; please report this bug, with the text below, at https://github.com/adamcee/canon/issues',
+	)
+	console.error(error)
+	process.exitCode = 2
+}
