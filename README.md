@@ -255,12 +255,19 @@ anywhere but the top of a type's schema fails the check. So does a type with no 
 | `canon tangle [folder]` | Runs the check, then writes the targets and the lock. It stops and writes nothing when a target was edited by hand. It deletes nothing: when an old target is no longer built, it tells you to delete it. |
 | `canon status [folder]` | Reports the state of each target and of the lock. It writes nothing. |
 
-`canon --help` prints the usage. Each command exits with status 1 when it finds a problem. An error looks
-like this:
+`canon --help` prints the usage. An error looks like this:
 
 ```
 agents/reviewer.md:5: no file has the id "ground-rule"; did you mean "ground-rules"?
 ```
+
+Each command exits with one of these statuses:
+
+| Status | Meaning |
+|---|---|
+| 0 | No problems. For `status`, every target and the lock are current too. |
+| 1 | A problem in your files, or for `status`, a target or the lock that is not current. |
+| 2 | A mistake on the command line, such as an unknown option, or a bug in `canon`. A bug prints a line that asks you to report it, then the details for that report. |
 
 ## Status
 
