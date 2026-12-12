@@ -2,7 +2,7 @@
 // and sections sit. It only finds positions; it never rewrites text.
 import type { Nodes } from 'mdast'
 import { fromMarkdown } from 'mdast-util-from-markdown'
-import { isMap, isScalar, LineCounter, parseDocument } from 'yaml'
+import { type Alias, type Document, isMap, isScalar, LineCounter, parseDocument, visit } from 'yaml'
 
 export interface Problem {
 	file: string
@@ -49,6 +49,11 @@ export interface Source {
 	sections: Section[]
 	/** The type the header names with `canon-type`, and the 1-based line of that key. */
 	type?: { name: string; line: number }
+	/**
+	 * The header read as YAML: the parsed document, its line counter and its data. Set only when the header
+	 * is valid YAML made of `key: value` lines. Checks use it; targets copy the header's lines instead.
+	 */
+	yaml?: { doc: Document.Parsed; counter: LineCounter; data: Record<string, unknown> }
 }
 
 const ID = /^[\w./-]+$/
@@ -112,11 +117,30 @@ function readHeader(source: Source, problems: Problem[]): void {
 		problem(line, `the header is not valid YAML (${reason[0].toLowerCase()}${reason.slice(1)}); fix it`)
 		return
 	}
-	const data: unknown = doc.toJS() ?? {}
+	let data: unknown
+	try {
+		data = doc.toJS() ?? {}
+	} catch (error) {
+		// The parser accepts some headers that still cannot become data, such as an alias with no anchor
+		// before it. Any such error is a problem in this file, so none of them can crash canon.
+		const alias = unresolvedAlias(doc)
+		if (alias?.range) {
+			problem(
+				counter.linePos(alias.range[0]).line + 1,
+				`the header is not valid YAML (unresolved alias *${alias.source}); fix it`,
+			)
+		} else {
+			const reason = error instanceof Error ? error.message : String(error)
+			problem(1, `the header is not valid YAML (${reason.charAt(0).toLowerCase()}${reason.slice(1)}); fix it`)
+		}
+		return
+	}
 	if (typeof data !== 'object' || Array.isArray(data)) {
 		problem(1, 'the header is not a list of `key: value` lines; fix its YAML')
 		return
 	}
+	const fields = data as Record<string, unknown>
+	source.yaml = { doc, counter, data: fields }
 	const pairs = isMap(doc.contents) ? doc.contents.items : []
 	const pair = (key: string) => pairs.find((item) => isScalar(item.key) && String(item.key.value) === key)
 	// The line of the key itself, which may be quoted or inside `{...}`.
@@ -125,7 +149,7 @@ function readHeader(source: Source, problems: Problem[]): void {
 		return isScalar(name) && name.range ? counter.linePos(name.range[0]).line + 1 : 1
 	}
 	const generalId = 'write the id as `canon-id: name`, using letters, digits, ".", "-", "_" and "/"'
-	for (const [key, value] of Object.entries(data as object)) {
+	for (const [key, value] of Object.entries(fields)) {
 		if (!key.startsWith('canon-')) continue
 		if (key === 'canon-type') {
 			if (typeof value === 'string' && TYPE.test(value)) source.type = { name: value, line: lineOf(key) }
@@ -148,6 +172,19 @@ function readHeader(source: Source, problems: Problem[]): void {
 			problem(lineOf(key), generalId)
 		}
 	}
+}
+
+/** The first alias that names no anchor set before it, if there is one. */
+function unresolvedAlias(doc: Document.Parsed): Alias | undefined {
+	let found: Alias | undefined
+	visit(doc, {
+		Alias(_, node) {
+			if (node.resolve(doc)) return
+			found = node
+			return visit.BREAK
+		},
+	})
+	return found
 }
 
 function readBody(source: Source, problems: Problem[]): void {

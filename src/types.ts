@@ -2,7 +2,7 @@
 // schemas/skill.json. Nothing here touches the disk; the schema files come in as text.
 import { posix } from 'node:path'
 import { Ajv2020, type ValidateFunction } from 'ajv/dist/2020.js'
-import { isMap, isNode, isScalar, isSeq, LineCounter, parseDocument } from 'yaml'
+import { isMap, isNode, isScalar, isSeq } from 'yaml'
 import { closest, type Problem, type Source } from './source.ts'
 
 /** The folder that holds each type's schema, from the project root. */
@@ -92,11 +92,9 @@ function checkHeader(
 	known: Set<string>,
 	problems: Problem[],
 ): void {
-	const counter = new LineCounter()
-	const doc = parseDocument(source.header.slice(1, -1).join(''), { lineCounter: counter })
-	const data = Object.fromEntries(
-		Object.entries(doc.toJS() as object).filter(([key]) => !key.startsWith('canon-')),
-	)
+	// A source gets a type only from a header that read as YAML data, so the data is always here.
+	const { doc, counter, data: all } = source.yaml!
+	const data = Object.fromEntries(Object.entries(all).filter(([key]) => !key.startsWith('canon-')))
 	try {
 		check(data)
 	} catch (error) {
