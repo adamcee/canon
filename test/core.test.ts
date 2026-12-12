@@ -374,6 +374,43 @@ test('a header with invalid YAML fails the check in that file', () => {
 	])
 })
 
+describe('a header that parses but cannot become data fails the check in that file', () => {
+	test.each([
+		['names no anchor', '---\nname: a\nkey: *x\n---\nText.\n'],
+		['comes before its anchor', '---\nname: a\nkey: *x\nother: &x 1\n---\nText.\n'],
+	])('an alias that %s gives one problem on its line', (_, text) => {
+		expect(messages({ 'src/entry.md': text })).toEqual([
+			'src/entry.md:3: the header is not valid YAML (unresolved alias *x); fix it',
+		])
+	})
+
+	test('a header that expands to a huge value through aliases gives one problem', () => {
+		const ten = (item: string) => `[${Array(10).fill(item).join(', ')}]`
+		const text = `---\na: &a ${ten('1')}\nb: &b ${ten('*a')}\nc: ${ten('*b')}\n---\nText.\n`
+		expect(messages({ 'src/entry.md': text })).toEqual([
+			'src/entry.md:1: the header is not valid YAML (excessive alias count indicates a resource exhaustion attack); fix it',
+		])
+	})
+
+	test('a typed file with an alias that names no anchor gives one problem', () => {
+		const result = tangle(
+			config,
+			new Map([['src/entry.md', '---\ncanon-type: skill\nkey: *x\n---\nText.\n']]),
+			new Map([['schemas/skill.json', '{ "required": ["name"] }']]),
+		)
+		expect(result.problems.map((p) => `${p.file}:${p.line}: ${p.message}`)).toEqual([
+			'src/entry.md:3: the header is not valid YAML (unresolved alias *x); fix it',
+		])
+	})
+
+	test('an alias whose anchor comes first still works', () => {
+		const text = '---\nname: &x a\nother: *x\n---\nText.\n'
+		const result = build({ 'src/entry.md': text })
+		expect(result.problems).toEqual([])
+		expect(result.targets.get('src/entry.md')).toBe(text)
+	})
+})
+
 describe('canon reads only header keys that start with `canon-`', () => {
 	test('`canon-id` names the file, and the whole header reaches the target', () => {
 		const result = build({

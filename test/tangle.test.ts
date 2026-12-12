@@ -183,60 +183,70 @@ describe('when staging fails, every target and the lock stay as they were', () =
 /** The pid of a process that has already ended. */
 const endedPid = () => spawnSync(process.execPath, ['-e', '']).pid!
 
-test('after a crash, the stale run lock stops tangle; once it is deleted, tangle cleans up and builds', () => {
-	const root = built()
-	writeFileSync(at(root, 'shared/rules.md'), 'New rule.\n')
-	writeFileSync(at(root, 'dist/agents/stale.md.canon-tmp'), 'Half')
-	writeFileSync(at(root, 'dist/canon.lock.json.canon-tmp'), '{')
-	const pid = endedPid()
-	writeFileSync(
-		at(root, RUN_LOCK),
-		JSON.stringify({ pid, host: hostname(), started: '2026-01-01T00:00:00.000Z' }),
-	)
-	const stale = `${RUN_LOCK}: stale lock from pid ${pid}, which is no longer running; delete it and run again\n`
-	const notes = [
-		stale,
-		'dist/agents/stale.md.canon-tmp: a canon tangle stopped partway and left this file; run canon tangle to remove it\n',
-		'dist/canon.lock.json.canon-tmp: a canon tangle stopped partway and left this file; run canon tangle to remove it\n',
-	].join('')
-	const before = snapshot(root)
+/** For a test that runs the command line several times. Each run can take over a second on a busy machine. */
+const SLOW = { timeout: 30_000 }
 
-	expect(canon('status', root)).toEqual({
-		code: 1,
-		stdout: [
-			...allCurrent.slice(0, 4),
-			row('stale', 'agents/stale.md'),
-			row('out of date', 'canon.lock.json'),
-		].join(''),
-		stderr: notes,
-	})
-	expect(canon('check', root)).toEqual({ code: 1, stdout: '', stderr: notes })
-	expect(canon('tangle', root)).toEqual({
-		code: 1,
-		stdout: '',
-		stderr: `${stale}canon: 1 problem(s); nothing written\n`,
-	})
-	expect(snapshot(root)).toEqual(before)
+test(
+	'after a crash, the stale run lock stops tangle; once it is deleted, tangle cleans up and builds',
+	SLOW,
+	() => {
+		const root = built()
+		writeFileSync(at(root, 'shared/rules.md'), 'New rule.\n')
+		writeFileSync(at(root, 'dist/agents/stale.md.canon-tmp'), 'Half')
+		writeFileSync(at(root, 'dist/canon.lock.json.canon-tmp'), '{')
+		const pid = endedPid()
+		writeFileSync(
+			at(root, RUN_LOCK),
+			JSON.stringify({ pid, host: hostname(), started: '2026-01-01T00:00:00.000Z' }),
+		)
+		const stale = `${RUN_LOCK}: stale lock from pid ${pid}, which is no longer running; delete it and run again\n`
+		const notes = [
+			stale,
+			'dist/agents/stale.md.canon-tmp: a canon tangle stopped partway and left this file; run canon tangle to remove it\n',
+			'dist/canon.lock.json.canon-tmp: a canon tangle stopped partway and left this file; run canon tangle to remove it\n',
+		].join('')
+		const before = snapshot(root)
 
-	rmSync(at(root, RUN_LOCK))
-	expect(canon('tangle', root)).toEqual({ code: 0, stdout: WROTE, stderr: '' })
-	expect(leftovers(root)).toEqual([])
-	expect(canon('status', root)).toEqual({ code: 0, stdout: allCurrent.join(''), stderr: '' })
-})
+		expect(canon('status', root)).toEqual({
+			code: 1,
+			stdout: [
+				...allCurrent.slice(0, 4),
+				row('stale', 'agents/stale.md'),
+				row('out of date', 'canon.lock.json'),
+			].join(''),
+			stderr: notes,
+		})
+		expect(canon('check', root)).toEqual({ code: 1, stdout: '', stderr: notes })
+		expect(canon('tangle', root)).toEqual({
+			code: 1,
+			stdout: '',
+			stderr: `${stale}canon: 1 problem(s); nothing written\n`,
+		})
+		expect(snapshot(root)).toEqual(before)
+
+		rmSync(at(root, RUN_LOCK))
+		expect(canon('tangle', root)).toEqual({ code: 0, stdout: WROTE, stderr: '' })
+		expect(leftovers(root)).toEqual([])
+		expect(canon('status', root)).toEqual({ code: 0, stdout: allCurrent.join(''), stderr: '' })
+	},
+)
 
 /**
- * Starts a real process that takes the run lock as a tangle does, and lets go after `ms`.
- * Resolves once it holds the lock.
+ * Starts a real process that takes the run lock as a tangle does, and lets go when a line reaches its
+ * stdin. Resolves once it holds the lock.
  */
-function holdLock(root: string, ms: number): Promise<ChildProcess> {
+function holdLock(root: string): Promise<ChildProcess> {
 	const script = `
 		const { rmSync, writeFileSync } = require('node:fs')
-		const [path, ms] = process.argv.slice(1)
+		const [path] = process.argv.slice(1)
 		const me = { pid: process.pid, host: require('node:os').hostname(), started: new Date().toISOString() }
 		writeFileSync(path, JSON.stringify(me), { flag: 'wx' })
 		console.log('held')
-		setTimeout(() => rmSync(path), Number(ms))`
-	const child = spawn(process.execPath, ['-e', script, at(root, RUN_LOCK), String(ms)])
+		process.stdin.once('data', () => {
+			rmSync(path)
+			process.exit()
+		})`
+	const child = spawn(process.execPath, ['-e', script, at(root, RUN_LOCK)])
 	onTestFinished(() => {
 		child.kill()
 	})
@@ -244,11 +254,19 @@ function holdLock(root: string, ms: number): Promise<ChildProcess> {
 }
 
 describe('the run lock', () => {
-	test('a live run holding it makes tangle wait, then succeed once it lets go', async () => {
+	test('a live run holding it makes tangle wait, then succeed once it lets go', SLOW, async () => {
 		const root = built()
 		writeFileSync(at(root, 'shared/rules.md'), 'New rule.\n')
-		const holder = await holdLock(root, 1000)
-		expect(await start(['tangle', root])).toEqual({
+		const holder = await holdLock(root)
+		// The holder lets go only once tangle says it is waiting. A timer could run out before a slow
+		// tangle even looks at the lock, and then tangle would never wait.
+		let told = false
+		const letGo = (stderr: string) => {
+			if (told || !stderr.includes('waiting for another canon tangle')) return
+			told = true
+			holder.stdin!.write('go\n')
+		}
+		expect(await start(['tangle', root], {}, letGo)).toEqual({
 			code: 0,
 			stdout: WROTE,
 			stderr: `canon: waiting for another canon tangle (pid ${holder.pid})\n`,
@@ -258,7 +276,7 @@ describe('the run lock', () => {
 
 	test('a live run that holds it past the time limit stops tangle', async () => {
 		const root = built()
-		const holder = await holdLock(root, 60_000)
+		const holder = await holdLock(root)
 		const before = snapshot(root)
 		expect(await start(['tangle', root], { CANON_LOCK_WAIT: '1' })).toEqual({
 			code: 1,
