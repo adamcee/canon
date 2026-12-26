@@ -367,3 +367,9 @@ npm run format   # apply lint and format fixes
 The code is six files in [`src`](src): `source.ts` reads one file, `expand.ts` replaces includes,
 `types.ts` checks headers and sections against their types, `tangle.ts` builds targets, `lock.ts` writes and reads the
 lock and compares a build with the output folder, and `cli.ts` is the only part that touches the disk.
+
+## Licence
+
+`canon` is under the [MIT licence](LICENSE). The agent files in
+[`examples/egm-reviewers`](examples/egm-reviewers) come from another project and stay under the Apache
+License 2.0.
