@@ -2,6 +2,7 @@
 	"name": "canon-md",
 	"version": "0.1.0",
 	"description": "Manage your markdown rules for your agents.",
+	"license": "MIT",
 	"type": "module",
 	"private": true,
 	"bin": {
